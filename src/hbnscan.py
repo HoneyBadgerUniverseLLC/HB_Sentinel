@@ -1749,6 +1749,75 @@ def describe_grading_mode(api_key=None):
     return f"model {status['model']} at {status['host']} (deep reads and briefings enabled)"
 
 
+def privacy_report():
+    """Which network-dependent features are active, so 'offline' is a claim to check.
+
+    Nothing here is inferred from capabilities that are not switched on: each line states
+    the stored setting that turns the feature on. Local-first means the answer is readable
+    at a glance, not spread across three files.
+    """
+    from hbconfig import env_limits
+    settings = load_settings()
+    limits = env_limits()
+    ai = ai_status()
+    return {
+        "feed_acquisition": {
+            "enabled": True,
+            "schedule": describe_schedule(settings),
+            "topics_as_feeds": bool(settings.get("topics_as_feeds")),
+        },
+        "article_retrieval": {
+            "enabled": bool(limits["deep_read"]),
+            "note": "full-article deep reads fetch only flagged items",
+        },
+        "ai": {
+            "mode": ai["mode"],
+            "host": ai.get("host") or "",
+            "model": ai.get("model") or "",
+            "reason": ai.get("reason") or "",
+        },
+        "executive_briefing": {"enabled": bool(limits["briefing"])},
+        "notifications": {
+            "enabled": bool(settings.get("notify_enabled")),
+            "min_severity": settings.get("notify_min_severity") or "high",
+        },
+        "continuum_export": {
+            "enabled": bool(os.getenv("HB_CONTINUUM_ARCHIVE", "").strip()
+                            and os.getenv("HB_CONTINUUM_CODE", "").strip()),
+        },
+    }
+
+
+def _print_privacy_report(report):
+    """The report as a readable block: feature, state, and what controls it."""
+    feed = report["feed_acquisition"]
+    ai = report["ai"]
+    lines = [
+        "Connectivity and privacy",
+        "",
+        f"Feed acquisition: on, {feed['schedule']}"
+        + ("; topics also become Google News feeds" if feed["topics_as_feeds"] else ""),
+        "Article retrieval (deep reads): "
+        + ("on" if report["article_retrieval"]["enabled"] else "off"),
+    ]
+    if ai["mode"] in ("local", "remote"):
+        lines.append(f"Inference: {ai['mode']} model {ai['model'] or '?'} at "
+                     f"{ai['host'] or '?'}")
+    else:
+        lines.append(f"Inference: {ai['mode']} ({ai['reason']})")
+    lines.append("Executive briefing (stage 3): "
+                 + ("on" if report["executive_briefing"]["enabled"] else "off"))
+    lines.append("Notifications: "
+                 + (f"on, at least {report['notifications']['min_severity']}"
+                    if report["notifications"]["enabled"] else "off"))
+    lines.append("Continuum export: "
+                 + ("on" if report["continuum_export"]["enabled"] else "off"))
+    lines.append("")
+    lines.append("No telemetry, advertising or mandatory accounts. The offline briefing, "
+                 "dossiers and reports work with every line above off.")
+    return "\n".join(lines)
+
+
 def load_settings():
     """GUI-editable runtime settings; anything malformed falls back to its default."""
     settings = dict(DEFAULT_SETTINGS)
@@ -6410,7 +6479,7 @@ def cli_main(argv=None):
     bootstrap_home()
     if sys.argv[1:2] and sys.argv[1] in ("entity", "dossier", "action", "sources", "story",
                                          "review", "briefing", "preserve", "retention",
-                                         "feeds"):
+                                         "feeds", "privacy"):
         try:
             import hbworkspace
         except ImportError as exc:

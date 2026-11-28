@@ -42,6 +42,8 @@ Make the database a trustworthy place to keep research.
 - Improve search, navigation and review workflows across the desktop, web and terminal fronts.
 - [x] Start the Contemporary Classic interface pass: visible `:focus-visible` ring in the web
       app; the palette stays centralised in `hbtheme`.
+- [x] Subscription management: `hbnscan.py feeds list|import|export` with OPML import/export,
+      deduplicated against feeds already present or muted.
 
 ## Increment C — Continuum interoperability
 
@@ -70,6 +72,9 @@ Make the database a trustworthy place to keep research.
       with dispositions.
 - [x] Retention queries indexed on `notes(item_hash)` and `actions(item_hash)`.
 - [x] Web-app accessibility: visible `:focus-visible` indicators.
+- [x] Privacy and connectivity overview: `hbnscan.py privacy` states, from stored settings, which
+      network-dependent features are active — feeds, deep reads, inference mode and host,
+      briefing, notifications and Continuum export.
 - [x] Contrast measured for the default palette: body text on the workspace `8.82:1`, muted
       text `5.41:1`, header text on steel `5.09:1` — all AA. The brass accent (`#A88B55`) is
       `2.91:1` on the workspace and is reserved for the brand wordmark (logotypes are exempt

@@ -1709,6 +1709,10 @@ def main(argv):
     feeds_export = feeds_sub.add_parser("export", help="write feeds.txt as an OPML file")
     feeds_export.add_argument("path")
 
+    privacy = sub.add_parser("privacy",
+                             help="which network-dependent features are active, and why")
+    privacy.add_argument("--json", action="store_true", help="machine-readable output")
+
     preserve = sub.add_parser("preserve",
                               help="mark a signal as deliberately preserved (immune to pruning)")
     preserve.add_argument("item_hash", help="exact signal hash")
@@ -1792,6 +1796,14 @@ def main(argv):
                 print(f"[OK] wrote {count} feed(s) to {args.path}")
                 return 0
             return 2
+
+        if args.command == "privacy":
+            report = hbnscan.privacy_report()
+            if args.json:
+                print(json.dumps(report, indent=2, ensure_ascii=False))
+            else:
+                print(hbnscan._print_privacy_report(report))
+            return 0
 
         if args.command == "preserve":
             state = hbnscan.preserve_item(conn, args.item_hash, preserve=not args.undo)

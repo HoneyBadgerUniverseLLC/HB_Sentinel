@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import hbconfig
 import hbnscan
 
 
@@ -157,6 +158,52 @@ class FirstRunFlagTest(unittest.TestCase):
         (self.root / "settings.json").write_text(json.dumps({"first_run_done": "yes"}),
                                                  encoding="utf-8")
         self.assertTrue(hbnscan.load_settings()["first_run_done"])
+
+
+class PrivacyReportTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        for name, value in (("SETTINGS_PATH", self.root / "settings.json"),
+                            ("DB_PATH", self.root / "state.db")):
+            patch = mock.patch.object(hbnscan, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def report(self, ai_mode="offline", deep_read=False, briefing=False, continuum=False):
+        with mock.patch.object(hbnscan, "ai_status",
+                               return_value={"mode": ai_mode, "host": "127.0.0.1:11434",
+                                             "model": "llama", "reason": "no key"}), \
+             mock.patch.object(hbconfig, "env_limits",
+                               return_value={"deep_read": deep_read, "briefing": briefing,
+                                             "max_triage": 0, "max_deep_reads": 0,
+                                             "brief_hours": 24}), \
+             mock.patch.dict("os.environ",
+                             {"HB_CONTINUUM_ARCHIVE": "/a" if continuum else "",
+                              "HB_CONTINUUM_CODE": "/c" if continuum else ""}):
+            return hbnscan.privacy_report()
+
+    def test_every_network_feature_can_be_read_off(self):
+        report = self.report()
+        self.assertTrue(report["feed_acquisition"]["enabled"])
+        self.assertFalse(report["article_retrieval"]["enabled"])
+        self.assertEqual(report["ai"]["mode"], "offline")
+        self.assertFalse(report["executive_briefing"]["enabled"])
+        self.assertFalse(report["notifications"]["enabled"])
+        self.assertFalse(report["continuum_export"]["enabled"])
+        text = hbnscan._print_privacy_report(report)
+        self.assertIn("off", text)
+
+    def test_a_local_model_and_continuum_are_named(self):
+        report = self.report(ai_mode="local", deep_read=True, briefing=True, continuum=True)
+        self.assertEqual(report["ai"]["mode"], "local")
+        self.assertEqual(report["ai"]["host"], "127.0.0.1:11434")
+        self.assertTrue(report["article_retrieval"]["enabled"])
+        self.assertTrue(report["continuum_export"]["enabled"])
+        text = hbnscan._print_privacy_report(report)
+        self.assertIn("local model llama", text)
+        self.assertIn("Continuum export: on", text)
 
 
 class ScanBannerTest(unittest.TestCase):
