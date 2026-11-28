@@ -60,8 +60,10 @@ Make the database a trustworthy place to keep research.
 
 ## Increment E — Product consolidation
 
-- Targeted security review (untrusted XML, SSRF, redirects, sanitisation, authentication,
-  subprocess use, backups).
+- [x] Targeted security review conducted (`docs/SECURITY-REVIEW.md`): two medium findings fixed
+      (briefing prompt injection, CSV formula injection), two low findings fixed (`.env` seed
+      permissions, deprecated transition-address classification), two low findings documented
+      with dispositions.
 - Performance measurement with synthetic data at representative scale.
 - Documentation reconciliation, packaging verification, accessibility review, removal of
   obsolete code.

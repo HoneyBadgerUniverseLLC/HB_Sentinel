@@ -130,6 +130,10 @@ _RESERVED = tuple(
         "2001:db8::/32",
         "::/128",
         "64:ff9b::/96",
+        # Deprecated transition ranges that can tunnel to internal IPv4. They are not
+        # ordinary public addresses, so a "public only" check must not accept them.
+        "2001::/32",   # Teredo
+        "2002::/16",   # 6to4
     )
 )
 _MULTICAST = (ipaddress.ip_network("224.0.0.0/4"), ipaddress.ip_network("ff00::/8"))

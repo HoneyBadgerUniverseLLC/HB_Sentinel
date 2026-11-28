@@ -96,6 +96,13 @@ class AddressPolicyTest(unittest.TestCase):
                 self.assertEqual(target.kind, "global")
                 self.assertEqual(target.address, "93.184.216.34")
 
+    def test_deprecated_transition_addresses_are_reserved_not_public(self):
+        # 6to4 and Teredo can tunnel to internal IPv4, so a "public only" check must not
+        # accept them as global.
+        self.assertEqual(hbnet.classify_host("2002:0a00:0001::1"), "reserved")
+        self.assertEqual(hbnet.classify_host("2001:0000:4136:e378:8000:63bf:3fff:fdd2"),
+                         "reserved")
+
 
 class DnsRebindingTest(unittest.TestCase):
     def test_any_private_answer_refuses_the_whole_name(self):

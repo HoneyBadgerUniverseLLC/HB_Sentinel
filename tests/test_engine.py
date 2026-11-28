@@ -163,6 +163,44 @@ class ProvenanceTest(DatabaseCase):
         widths = {len(line.split(",")) for line in text.splitlines()}
         self.assertEqual(widths, {len(hbnscan.EXPORT_COLUMNS)})
 
+    def test_csv_formula_triggers_are_neutralised(self):
+        conn = self.connect()
+        self.add_signal(conn, "=HYPERLINK(\"//evil.test\")")
+        text = hbnscan.render_csv(hbnscan.export_rows(conn))
+        self.assertIn("'=HYPERLINK", text,
+                      "a spreadsheet formula must be written as data, not evaluated")
+
+    def test_csv_safe_prefixes_every_formula_trigger(self):
+        for value in ("=x", "+x", "-x", "@x", "\tx", "\rx"):
+            self.assertTrue(hbnscan._csv_safe(value).startswith("'"), value)
+        self.assertEqual(hbnscan._csv_safe("plain text"), "plain text")
+        self.assertEqual(hbnscan._csv_safe(42), 42)
+
+
+class BriefingPromptTest(DatabaseCase):
+    def test_the_briefing_prompt_marks_feed_data_as_untrusted(self):
+        _triage, _deep, briefing = hbnscan._profile_prompts(dict(hbnscan.DEFAULT_PROFILE))
+        self.assertIn("untrusted", briefing,
+                      "the briefing system prompt must tell the model the block is data")
+
+        captured = {}
+
+        def fake_call(system_prompt, user_prompt, max_tokens, temperature=0.3):
+            captured["system"] = system_prompt
+            captured["user"] = user_prompt
+            return {"headline": "x", "summary": "y", "top_stories": [], "watchlist": []}
+
+        conn = self.connect()
+        self.add_signal(conn, "=HYPERLINK(\"//evil.test\")",
+                        seen_at=datetime.now().isoformat(timespec="seconds"))
+        with mock.patch.object(hbnscan, "BRIEFING_ENABLED", True), \
+             mock.patch.object(hbnscan, "deepseek_configured", return_value=True), \
+             mock.patch.object(hbnscan, "_call_deepseek", side_effect=fake_call):
+            hbnscan.build_briefing(conn, log_callback=lambda *args: None)
+        self.assertIn("<<<BEGIN UNTRUSTED SIGNALS>>>", captured["user"])
+        self.assertIn("<<<END UNTRUSTED SIGNALS>>>", captured["user"])
+        self.assertNotIn("<<<SIGNALS>>>", captured["user"])
+
 
 class FilterTest(DatabaseCase):
     def test_recent_days_and_undated_filters(self):
