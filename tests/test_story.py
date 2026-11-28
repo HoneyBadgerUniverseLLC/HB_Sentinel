@@ -269,5 +269,51 @@ class StoryCommandTest(StoryCase):
         self.assertIn("nothing to undo", text)
 
 
+class TimelineTest(StoryCase):
+    def test_the_timeline_distinguishes_publication_retrieval_assessment_and_review(self):
+        published = (datetime.now() - timedelta(days=5)).isoformat(timespec="seconds")
+        seen = (datetime.now() - timedelta(days=2)).isoformat(timespec="seconds")
+        item, key, _ = self.add("Acme wins permit", "https://a.test/1",
+                                published=published, seen_at=seen)
+        hbnscan.record_assessment(self.conn, item, link="https://a.test/1",
+                                  method="heuristic", layer="heuristic",
+                                  category="policy", severity="high")
+        hbnscan.acknowledge(self.conn, "signal", item)
+        self.conn.commit()
+        timeline = hbworkspace.story_timeline(self.conn, key)
+        kinds = [event["kind"] for event in timeline]
+        self.assertIn("reported", kinds)
+        self.assertIn("assessed", kinds)
+        self.assertIn("reviewed", kinds)
+        reported = next(event for event in timeline if event["kind"] == "reported")
+        self.assertEqual(reported["when"], published)
+        self.assertIn("retrieved", reported["text"],
+                      "retrieval time must be kept distinct from publication time")
+
+    def test_notes_actions_and_dossier_additions_appear_in_the_timeline(self):
+        item, key, _ = self.add("Acme wins permit", "https://a.test/1")
+        hbworkspace.add_note(self.conn, "check the permit terms", item_hash=item)
+        hbworkspace.create_action(self.conn, "Call the clerk", item_hash=item)
+        dossier = hbworkspace.create_dossier(self.conn, "Acme")
+        hbworkspace.add_item(self.conn, dossier, item, note="key evidence")
+        self.conn.commit()
+        timeline = hbworkspace.story_timeline(self.conn, key)
+        kinds = [event["kind"] for event in timeline]
+        self.assertIn("action", kinds)
+        self.assertEqual(kinds.count("noted"), 2, "the note and the dossier addition are both notes")
+        self.assertTrue(any("key evidence" in event["text"] for event in timeline))
+
+    def test_events_are_ordered_chronologically(self):
+        item, key, _ = self.add("Acme wins permit", "https://a.test/1")
+        hbworkspace.add_note(self.conn, "earliest note", item_hash=item)
+        hbnscan.record_assessment(self.conn, item, link="https://a.test/1",
+                                  method="heuristic", layer="heuristic",
+                                  category="policy", severity="high")
+        self.conn.commit()
+        timeline = hbworkspace.story_timeline(self.conn, key)
+        stamps = [event["when"] for event in timeline]
+        self.assertEqual(stamps, sorted(stamps), "the timeline must be chronological")
+
+
 if __name__ == "__main__":
     unittest.main()

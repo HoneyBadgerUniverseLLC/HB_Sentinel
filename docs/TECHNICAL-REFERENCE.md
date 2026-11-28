@@ -145,7 +145,7 @@ with every edit, so this map names the entry points instead; follow the banner c
 | topics | `_parse_topic_file`, `load_topics`, `_topic_match`, `topic_feeds` | standing subjects |
 | feeds | `fetch_feed`, `_parse_feed`, `_parse_foreign_entry`, `resolve_aggregator_link` | conditional GET, parsing, redirect decoding |
 | AI layer | `_call_deepseek`, `_normalise_verdict`, `heuristic_verdict`, `_apply_topics`, `_apply_watchlist` | model client, verdict contract, layering |
-| storytelling | `story_keys`, `adopt_cluster`, `adopt_similar`, `story_relations`, `story_sources`, `related_stories`, `merge_stories`, `split_from_story`, `undo_story_change`, `cluster_summary` | story identity, typed relationships, independence, reversible correction |
+| storytelling | `story_keys`, `adopt_cluster`, `adopt_similar`, `story_relations`, `story_sources`, `related_stories`, `merge_stories`, `split_from_story`, `undo_story_change`, `cluster_summary`, `story_timeline` | story identity, typed relationships, independence, reversible correction, chronology |
 | scan | `_ScanBudget`, `_prepare_scan`, `_scan_feed`, `_record_scan_meta`, `_record_scan_run`, `_run_scan` | orchestration, budgets, commit boundary |
 | notifications | `_pending_alerts`, `send_notifications`, `send_test_notification` | per-item delivery state, SMTP/SMS |
 | export | `_export_filters`, `select_signals`, `export_rows`, `render_*`, `export_items` | one filter builder, all formats |

@@ -466,6 +466,11 @@ The detail pane reports the group — "3 item(s) from 2 publisher(s)" — and
 that row; the rest of the story is untouched. Stories affect presentation and reporting, never
 whether a signal is flagged.
 
+`python3 hbnscan.py story show <key>` prints the whole story including a **timeline**: each
+report, every assessment change, when you reviewed it, and the notes, actions and dossier
+additions you attached — in chronological order, with publication and retrieval time kept
+separate.
+
 ### 5.7 Old rows and reclassification
 
 Heuristics improve; historical verdicts do not change by themselves. `--reclassify` re-derives

@@ -1364,6 +1364,88 @@ def _print_entity(report):
 # --------------------------------------------------------------------------- stories
 
 
+def story_timeline(conn, cluster_key):
+    """Chronological events for one story, in the order they happened.
+
+    Publication, retrieval, assessment and review are different clocks, and a timeline that
+    folds them into one date cannot answer "when did this change". Each event carries a kind:
+    `reported` (publication, with the retrieval time when it differs), `assessed` (a judgement
+    was recorded), `reviewed` (the user acknowledged it), `noted` and `action` (research work).
+    """
+    members = conn.execute(
+        "SELECT item_hash, title, feed_url, published, seen_at, severity "
+        "FROM seen_items WHERE cluster_key = ?", (cluster_key,)).fetchall()
+    if not members:
+        return []
+
+    events = []
+
+    def add(when, kind, item_hash, text):
+        when = (when or "").strip()
+        if when:
+            events.append({"when": when, "kind": kind, "item_hash": item_hash or "",
+                           "text": text})
+
+    for member in members:
+        published = (member["published"] or "").strip()
+        seen = (member["seen_at"] or "").strip()
+        source = (urlparse(member["feed_url"] or "").hostname or "unknown source")
+        retrieved = ""
+        if published and seen and seen[:10] != published[:10]:
+            retrieved = f"; retrieved {seen[:10]}"
+        add(published or seen, "reported", member["item_hash"],
+            f"reported by {source} — {member['severity'] or 'unsized'}{retrieved}")
+
+    for row in conn.execute(
+            "SELECT ah.item_hash, ah.recorded_at, ah.method, ah.layer, ah.category, "
+            "ah.severity FROM assessment_history ah JOIN seen_items s "
+            "ON s.item_hash = ah.item_hash WHERE s.cluster_key = ? "
+            "ORDER BY ah.recorded_at, ah.rowid", (cluster_key,)):
+        add(row["recorded_at"], "assessed", row["item_hash"],
+            f"assessed {row['method'] or 'unknown'}/{row['layer'] or 'unknown'} → "
+            f"{row['category'] or 'other'}/{row['severity'] or 'none'}")
+
+    for row in conn.execute(
+            "SELECT a.subject_id, a.acked_at, a.note FROM acknowledgments a "
+            "JOIN seen_items s ON s.item_hash = a.subject_id AND a.subject_type = 'signal' "
+            "WHERE s.cluster_key = ?", (cluster_key,)):
+        note = f" ({row['note']})" if row["note"] else ""
+        add(row["acked_at"], "reviewed", row["subject_id"], f"reviewed{note}")
+
+    story_ack = conn.execute(
+        "SELECT acked_at, note FROM acknowledgments WHERE subject_type = 'story' "
+        "AND subject_id = ?", (cluster_key,)).fetchone()
+    if story_ack:
+        note = f" ({story_ack['note']})" if story_ack["note"] else ""
+        add(story_ack["acked_at"], "reviewed", "", f"story reviewed{note}")
+
+    for row in conn.execute(
+            "SELECT n.item_hash, n.body, n.created_at FROM notes n JOIN seen_items s "
+            "ON s.item_hash = n.item_hash WHERE s.cluster_key = ?", (cluster_key,)):
+        add(row["created_at"], "noted", row["item_hash"],
+            f"note: {_clean(row['body'], 200)}")
+
+    for row in conn.execute(
+            "SELECT a.item_hash, a.title, a.status, a.priority, a.due_date, a.created_at "
+            "FROM actions a JOIN seen_items s ON s.item_hash = a.item_hash "
+            "WHERE s.cluster_key = ?", (cluster_key,)):
+        due = f", due {row['due_date']}" if row["due_date"] else ""
+        add(row["created_at"], "action", row["item_hash"],
+            f"action [{row['priority']}] {_clean(row['title'], 120)} "
+            f"({row['status']}{due})")
+
+    for row in conn.execute(
+            "SELECT di.item_hash, di.added_at, di.note, d.name FROM dossier_items di "
+            "JOIN dossiers d ON d.id = di.dossier_id JOIN seen_items s "
+            "ON s.item_hash = di.item_hash WHERE s.cluster_key = ?", (cluster_key,)):
+        note = f" ({_clean(row['note'], 120)})" if row["note"] else ""
+        add(row["added_at"], "noted", row["item_hash"],
+            f"added to dossier {_clean(row['name'], 120)}{note}")
+
+    events.sort(key=lambda entry: entry["when"])
+    return events
+
+
 def story_report(conn, cluster_key):
     """Everything stored about one story, or None when the key matches nothing."""
     rows = conn.execute(
@@ -1383,6 +1465,7 @@ def story_report(conn, cluster_key):
         "related": hbnscan.related_stories(conn, cluster_key),
         "overrides": hbnscan.story_overrides(conn, cluster_key),
         "members": [dict(row) for row in rows],
+        "timeline": story_timeline(conn, cluster_key),
     }
 
 
@@ -1405,6 +1488,10 @@ def _print_story(report):
         print(f"    {member['item_hash'][:12]}  {member['severity'] or '':6} "
               f"{(member['published'] or member['seen_at'] or '')[:10]}  "
               f"{(member['title'] or '')[:70]}")
+    if report.get("timeline"):
+        print("  timeline:")
+        for event in report["timeline"]:
+            print(f"    {event['when'][:19]}  {event['kind']:<9}  {event['text'][:80]}")
     if report["related"]:
         print("  related stories (not merged):")
         for entry in report["related"]:

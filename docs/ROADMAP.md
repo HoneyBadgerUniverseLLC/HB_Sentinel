@@ -36,8 +36,8 @@ Make the database a trustworthy place to keep research.
 ## Increment B — Analyst experience
 
 - Refine the daily briefing (`hbbriefing`) and research workspaces.
-- Add chronological story views that separate publication, retrieval, assessment and review
-  times.
+- [x] Add chronological story views that separate publication, retrieval, assessment and review
+      times (`hbnscan.py story show` now prints a `story_timeline`).
 - Improve search, navigation and review workflows across the desktop, web and terminal fronts.
 - Apply the Contemporary Classic design standard substantively (centralised tokens, focus
   indicators, keyboard navigation, accessibility contrast).
