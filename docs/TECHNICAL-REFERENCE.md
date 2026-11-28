@@ -2065,6 +2065,14 @@ decision prints the rule that fired.
 
 The automated regression suite lives in `tests/` and runs without a display, live feed access,
 or an LLM key. GitHub Actions runs syntax compilation and the suite on Python 3.8 and 3.13.
+Analytical quality is measured with synthetic fixtures, one per scenario from the modernization
+directive: breaking developments and declared-interest precedence (`test_engine`,
+`test_briefing`), repeated wire-service reporting (`test_similar`), conflicting accounts
+(`test_similar.test_conflicting_accounts_of_the_same_event_stay_separate`), corrections and
+revised assessments (`test_records`, `test_briefing`), missing dates and stale information
+(`test_engine.test_export_rows_expose_freshness_and_clean_text`), misleading headlines and thin
+evidence (`test_briefing`), unavailable articles (`test_fetch`), and irrelevant watchlist
+matches (`test_briefing.test_declared_interest_leads_the_priority_list`).
 Front-end integration coverage can be extended separately: the web app by driving every route
 over `urllib`, the TUI through a
 `pty.fork()` pseudo-terminal, the GUI by constructing `NewsScanApp` and inspecting widget state.

@@ -107,6 +107,28 @@ class SimilarityIntegrationTest(unittest.TestCase):
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(DISTINCT cluster_key) FROM seen_items").fetchone()[0], 2)
 
+    def test_conflicting_accounts_of_the_same_event_stay_separate(self):
+        # Two outlets contradict each other about the same order. Different text must not be
+        # folded into one story, or a dispute would read as a single agreed fact.
+        self.scan([
+            {"title": "Regulator orders Acme to open its poles within ninety days",
+             "link": "https://a.test/1",
+             "description": "The regulator ordered Acme to open its poles within ninety days.",
+             "published": ""},
+            {"title": "Regulator grants Acme a two-year delay on pole access",
+             "link": "https://b.test/2",
+             "description": "Acme said the regulator had granted a two-year delay before any "
+                            "pole access requirement takes effect.",
+             "published": ""},
+        ])
+        rows = self.conn.execute(
+            "SELECT title, cluster_key, flagged FROM seen_items ORDER BY title").fetchall()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len({row["cluster_key"] for row in rows}), 2,
+                         "contradictory accounts are two developments, not one")
+        self.assertTrue(all(row["flagged"] for row in rows),
+                        "both accounts stay visible; neither is swallowed")
+
     def test_threshold_zero_disables_the_pass(self):
         with mock.patch.object(hbnscan, "SIMILARITY_THRESHOLD", 0):
             self.scan([
