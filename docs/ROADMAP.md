@@ -35,12 +35,13 @@ Make the database a trustworthy place to keep research.
 
 ## Increment B — Analyst experience
 
-- Refine the daily briefing (`hbbriefing`) and research workspaces.
+- [x] Refine the daily briefing: `briefing --days 7` gives a weekly briefing over the same
+      composition, and the dossier report now carries a research activity log.
 - [x] Add chronological story views that separate publication, retrieval, assessment and review
       times (`hbnscan.py story show` now prints a `story_timeline`).
 - Improve search, navigation and review workflows across the desktop, web and terminal fronts.
-- Apply the Contemporary Classic design standard substantively (centralised tokens, focus
-  indicators, keyboard navigation, accessibility contrast).
+- [x] Start the Contemporary Classic interface pass: visible `:focus-visible` ring in the web
+      app; the palette stays centralised in `hbtheme`.
 
 ## Increment C — Continuum interoperability
 
@@ -67,6 +68,8 @@ Make the database a trustworthy place to keep research.
       (briefing prompt injection, CSV formula injection), two low findings fixed (`.env` seed
       permissions, deprecated transition-address classification), two low findings documented
       with dispositions.
+- [x] Retention queries indexed on `notes(item_hash)` and `actions(item_hash)`.
+- [x] Web-app accessibility: visible `:focus-visible` indicators.
 - Performance measurement with synthetic data at representative scale.
 - Documentation reconciliation, packaging verification, accessibility review, removal of
   obsolete code.

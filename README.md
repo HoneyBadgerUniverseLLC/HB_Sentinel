@@ -516,6 +516,9 @@ Manual equivalent:
 | [User Manual](./docs/USER-MANUAL.md) | Every screen, setting and file, with the reasoning behind it |
 | [Technical Reference](./docs/TECHNICAL-REFERENCE.md) | Architecture, profiles and scoring, AI contract, schema, security, runbook |
 | [Web App and Terminal UI](./docs/WEB-APP.md) | The browser and terminal front ends, the HTTP API, scheduling and themes from each |
+| [Worked Examples](./docs/WORKED-EXAMPLES.md) | Realistic sessions: regulatory monitoring, research dossiers, story tracking, AI-free briefings, Continuum preservation, recovery |
+| [Continuum Interchange](./docs/CONTINUUM-INTERCHANGE.md) | The portable research package and the proposed Continuum-side contract |
+| [Security Review](./docs/SECURITY-REVIEW.md) | Findings from the targeted security review and their dispositions |
 
 HB Briefing is MIT licensed and uses only the Python standard library plus `python-dotenv`.
 

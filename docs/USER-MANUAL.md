@@ -1082,8 +1082,9 @@ copying: one subject, a subject plus a complaint venue, and an investor.
 needs you, what changed since you last looked, deadlines, and feeds that failed, followed by what
 the briefing could not establish. `--detail concise` keeps it to three developments, `detailed`
 goes further; `--export path.md` writes it out, and `--ack` marks what it showed as reviewed
-without dismissing anything. The web app's *Briefing* tab opens with the same briefing and a
-*Mark reviewed* button.
+without dismissing anything. `--days 7` gives a weekly briefing over the same composition, so a
+weekend review reads the same sections rather than a different report. The web app's *Briefing*
+tab opens with the same briefing and a *Mark reviewed* button.
 
 **Reviewing what changed.** `hbnscan.py review` prints only what arrived since your last review —
 new developments, updates to stories you were already following, revised assessments with both
