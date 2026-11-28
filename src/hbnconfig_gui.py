@@ -862,7 +862,7 @@ class ConfigurationWindow(tk.Toplevel):
                            ("max_deep_reads", "Deep reads per scan"),
                            ("brief_hours", "Briefing window (hours)"),
                            ("max_new_per_feed", "Max new items per feed per scan"),
-                           ("retention_days", "Keep dismissed rows for (days)")):
+                           ("retention_days", "Keep unflagged rows for (days)")):
             variable = tk.StringVar()
             self.limit_vars[key] = variable
             self._entry_row(frame, label, variable, width=10)

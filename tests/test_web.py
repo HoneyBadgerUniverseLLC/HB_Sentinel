@@ -221,6 +221,25 @@ class WebApiTest(unittest.TestCase):
                                      token=self.TOKEN)
         self.assertEqual(status, 400)
 
+    def test_preserve_marks_a_signal_and_unpreserve_lifts_it(self):
+        status, body = self.request("/api/preserve", method="POST", body={"hash": "h1"},
+                                    token=self.TOKEN)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["state"], "preserved")
+        self.assertTrue(self.get_json("/api/signal/h1")["preserved"])
+        status, body = self.request("/api/preserve", method="POST",
+                                    body={"hash": "h1", "undo": True}, token=self.TOKEN)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["state"], "unpreserved")
+        self.assertFalse(self.get_json("/api/signal/h1")["preserved"])
+
+    def test_preserve_requires_the_token_and_a_hash(self):
+        status, _body = self.request("/api/preserve", method="POST", body={"hash": "h1"})
+        self.assertEqual(status, 403)
+        status, _body = self.request("/api/preserve", method="POST", body={},
+                                     token=self.TOKEN)
+        self.assertEqual(status, 400)
+
     def conn_count(self, table):
         import sqlite3
         conn = sqlite3.connect(str(hbnscan.DB_PATH))

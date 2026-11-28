@@ -336,6 +336,9 @@ SEEN_EXTRA_COLUMNS = (
     ("title_key", "TEXT"),
     # Bounded copy of the feed summary, used for near-duplicate grouping and entity lookup.
     ("excerpt", "TEXT"),
+    # A deliberate preservation mark, independent of flagging. Retention never deletes a row
+    # the user chose to keep, even when it is unflagged and older than the window.
+    ("preserved", "INTEGER DEFAULT 0"),
 )
 
 # The breakdown behind a judgement, added in schema 7 so history explains itself.
@@ -361,7 +364,7 @@ SCAN_RUN_EXTRA_COLUMNS = (
 
 # Bumped when a step is added to _MIGRATIONS; stored in PRAGMA user_version so a database
 # can be upgraded exactly once. Additive column sync alone cannot backfill or index.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 SOURCE_LAYERS = ("watchlist", "topic", "heuristic", "model")
 
@@ -2513,17 +2516,136 @@ def _delete_quietly(conn, sql, params=()):
         pass
 
 
-def prune_old_items(conn, days=RETENTION_DAYS):
+def _transient_sql():
+    """The predicate for rows that retention may consider: unflagged and past the cutoff.
+
+    Kept in one place so the preview and the deletion can never disagree about what counts as
+    transient monitoring data.
+    """
+    return "flagged = 0 AND seen_at < ?"
+
+
+def _removable_sql():
+    """Transient rows minus everything the user deliberately kept.
+
+    A row is removable only when it is unflagged, past the cutoff, not explicitly preserved,
+    and not referenced by a dossier, a note or an action. Those are the four ways research
+    material is deliberately kept, and the reason each one is here is that a dangling
+    reference is worse than a stale row.
+    """
+    return (_transient_sql()
+            + " AND COALESCE(preserved, 0) = 0 "
+              "AND NOT EXISTS (SELECT 1 FROM dossier_items d WHERE d.item_hash = "
+              "seen_items.item_hash) "
+              "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.item_hash = "
+              "seen_items.item_hash) "
+              "AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.item_hash = "
+              "seen_items.item_hash)")
+
+
+def protected_hashes(conn):
+    """Item hashes retention must never delete, each with the reason it is kept.
+
+    Deliberately preserved research is distinct from transient monitoring data: a signal the
+    user attached to a dossier, wrote a note about, gave to an action, or explicitly preserved
+    stays even when it is unflagged and older than the retention window.
+    """
+    protected = {}
+    for row in conn.execute(
+            "SELECT item_hash FROM dossier_items "
+            "WHERE item_hash IS NOT NULL AND item_hash != ''"):
+        protected[row[0]] = "in a dossier"
+    for row in conn.execute(
+            "SELECT item_hash FROM notes WHERE item_hash IS NOT NULL AND item_hash != ''"):
+        protected.setdefault(row[0], "referenced by a note")
+    for row in conn.execute(
+            "SELECT item_hash FROM actions WHERE item_hash IS NOT NULL AND item_hash != ''"):
+        protected.setdefault(row[0], "evidence for an action")
+    for row in conn.execute("SELECT item_hash FROM seen_items WHERE COALESCE(preserved, 0) = 1"):
+        protected.setdefault(row[0], "explicitly preserved")
+    return protected
+
+
+def retention_preview(conn, days=RETENTION_DAYS):
+    """What a prune with the same settings would remove and keep, without deleting anything.
+
+    The detailed lists are capped because a long-running archive can hold thousands of old
+    rows; the counts are exact.
+    """
     cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    candidates = conn.execute(
+        "SELECT item_hash, title, seen_at FROM seen_items WHERE " + _transient_sql(),
+        (cutoff,)).fetchall()
+    protected = protected_hashes(conn)
+    removable = [row for row in candidates if row["item_hash"] not in protected]
+    kept = [row for row in candidates if row["item_hash"] in protected]
+    by_reason = {}
+    for row in kept:
+        reason = protected[row["item_hash"]]
+        by_reason.setdefault(reason, []).append(row)
+    return {
+        "days": days,
+        "cutoff": cutoff,
+        "candidates": len(candidates),
+        "removable": len(removable),
+        "kept": len(kept),
+        "removable_sample": [
+            {"item_hash": row["item_hash"], "title": row["title"], "seen_at": row["seen_at"]}
+            for row in removable[:50]],
+        "protected": [
+            {"reason": reason, "count": len(rows),
+             "sample": [{"item_hash": row["item_hash"], "title": row["title"],
+                         "seen_at": row["seen_at"]} for row in rows[:10]]}
+            for reason, rows in sorted(by_reason.items())],
+    }
+
+
+def prune_old_items(conn, days=RETENTION_DAYS):
+    """Delete transient unflagged rows past the retention window, preserving research.
+
+    A row goes only when it is unflagged, older than the cutoff, not explicitly preserved and
+    not referenced by a dossier, a note or an action. Everything derived from a deleted row
+    goes with it; protected rows keep their assessment history. Returns a small summary.
+    """
+    cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    removable = _removable_sql()
+    candidates = conn.execute(
+        "SELECT COUNT(*) FROM seen_items WHERE " + _transient_sql(), (cutoff,)).fetchone()[0]
+    # Derived rows follow the same definition of removable, so a protected signal keeps its
+    # story bands, links, overrides, alert history and assessment history.
+    for table in ("story_bands", "story_overrides", "sent_alerts"):
+        conn.execute(
+            f"DELETE FROM {table} WHERE item_hash IN "
+            f"(SELECT item_hash FROM seen_items WHERE {removable})", (cutoff,))
     conn.execute(
-        "DELETE FROM story_bands WHERE item_hash IN "
-        "(SELECT item_hash FROM seen_items WHERE flagged = 0 AND seen_at < ?)", (cutoff,))
-    # History for a row that is about to disappear goes with it; flagged signals keep theirs.
+        "DELETE FROM story_links WHERE item_hash IN "
+        "(SELECT item_hash FROM seen_items WHERE " + removable + ") OR other_hash IN "
+        "(SELECT item_hash FROM seen_items WHERE " + removable + ")", (cutoff, cutoff))
+    # History goes with the row that is about to disappear; the original guard tolerates a
+    # database that predates the table.
     _delete_quietly(
         conn,
         "DELETE FROM assessment_history WHERE item_hash IN "
-        "(SELECT item_hash FROM seen_items WHERE flagged = 0 AND seen_at < ?)", (cutoff,))
-    conn.execute("DELETE FROM seen_items WHERE flagged = 0 AND seen_at < ?", (cutoff,))
+        "(SELECT item_hash FROM seen_items WHERE " + removable + ")", (cutoff,))
+    cursor = conn.execute("DELETE FROM seen_items WHERE " + removable, (cutoff,))
+    return {"cutoff": cutoff, "candidates": candidates, "removed": cursor.rowcount}
+
+
+def preserve_item(conn, item_hash, preserve=True):
+    """Mark a signal as deliberately preserved (or lift the mark). Returns the new state.
+
+    Preservation is independent of flagging: an unflagged row would otherwise age out of the
+    database, and marking either kind says the user wants the evidence kept for research.
+    Nothing here dismisses or deletes anything.
+    """
+    row = conn.execute("SELECT item_hash FROM seen_items WHERE item_hash = ?",
+                       (item_hash,)).fetchone()
+    if row is None:
+        return None
+    with transaction(conn):
+        conn.execute("UPDATE seen_items SET preserved = ? WHERE item_hash = ?",
+                     (1 if preserve else 0, item_hash))
+    return "preserved" if preserve else "unpreserved"
 
 
 # --------------------------------------------------------------------------- assessment history
@@ -5452,7 +5574,7 @@ def export_rows(conn, filters=None):
 SIGNAL_COLUMNS = (
     "item_hash", "title", "link", "severity", "category", "summary", "action", "facts",
     "entities", "confidence", "deep_read", "published", "seen_at", "feed_url", "source_layer",
-    "cluster_key", "verdict_reason",
+    "cluster_key", "verdict_reason", "preserved",
 )
 
 
@@ -6263,7 +6385,7 @@ def cli_main(argv=None):
         sys.argv = [sys.argv[0], *argv]
     bootstrap_home()
     if sys.argv[1:2] and sys.argv[1] in ("entity", "dossier", "action", "sources", "story",
-                                         "review", "briefing"):
+                                         "review", "briefing", "preserve", "retention"):
         try:
             import hbworkspace
         except ImportError as exc:

@@ -396,6 +396,8 @@ targets syntax are in
 | --- | --- |
 | `python3 hbnscan.py` | One scan |
 | `python3 hbnscan.py briefing` | Deterministic daily briefing: what needs attention, what changed, deadlines, failing sources, and what it cannot establish. `--detail concise\|standard\|detailed`, `--days N`, `--since ISO`, `--json`, `--export PATH`, `--ack` |
+| `python3 hbnscan.py preserve HASH` | Mark a signal as deliberately preserved, so retention never deletes it; `--undo` lifts the mark. Dossier, note and action references are preserved automatically |
+| `python3 hbnscan.py retention` | Preview what pruning would remove and keep, and why. `--days N`, `--prune` to apply, `--json` for machine-readable output |
 | `python3 hbnscan.py --check` | Validate the LLM connection and print a sample verdict |
 | `python3 hbnscan.py --daemon` (or `--watch`) | Loop scans per `settings.json` schedule; `Ctrl+C` stops |
 | `python3 hbnscan.py --export FILE` | Export signals; format inferred from extension |

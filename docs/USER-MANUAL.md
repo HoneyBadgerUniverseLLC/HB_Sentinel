@@ -618,7 +618,7 @@ no key the engine runs offline and says so.
 
 Per-scan work limits live in **⛭ Configure → Scan limits**: the AI triage and deep-read budgets,
 the briefing window, how many new items one feed may add per scan (`max_new_per_feed`, 25 by
-default) and how long dismissed rows are retained (`retention_days`, 90 by default).
+default) and how long unflagged rows are retained (`retention_days`, 90 by default).
 
 These three are shared with the web app, the terminal UI and the CLI; setting them anywhere
 sets them everywhere ([§9](#9-scheduling)).
@@ -1145,8 +1145,12 @@ per-scan statistics and internal state. Schema, column semantics and the row-sta
 ### 15.2 Growth and retention
 
 Unflagged items older than 90 days are pruned on each scan. Flagged items are kept indefinitely —
-they are the record. In normal use with 15 feeds the database stabilises in the low tens of
-megabytes.
+they are the record. Pruning is a preservation boundary, not a trash collector: a signal you
+added to a dossier, wrote a note about, or cited as evidence for an action is never deleted, and
+neither is one you explicitly marked with `hbnscan.py preserve <hash>` (the web app's detail pane
+has a **Keep** button for the same thing). `hbnscan.py retention` previews exactly what a prune
+would remove and keep, and why; `hbnscan.py retention --prune` applies it immediately. In normal
+use with 15 feeds the database stabilises in the low tens of megabytes.
 
 ### 15.3 Backup
 

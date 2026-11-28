@@ -136,6 +136,7 @@ def _signal_payload(row, cluster=None):
         "detected": row["seen_at"] or "",
         "source": urlparse(row["feed_url"] or "").hostname or "",
         "cluster": row["cluster_key"] or "",
+        "preserved": bool(row["preserved"]),
         # The axes behind the priority, so the single label can be opened up instead of
         # taken on faith.
         "explain": hbnscan.explain_assessment(row, cluster),
@@ -815,6 +816,15 @@ class Handler(BaseHTTPRequestHandler):
                     state = hbnscan.dismiss_item(conn, item_hash, undo=bool(body.get("undo")))
                 return self._send(200, {"state": state}) if state else self._error(
                     404, "no such signal")
+            if route == "/api/preserve":
+                item_hash = str(body.get("hash") or "")
+                if not item_hash:
+                    return self._error(400, "hash is required")
+                with closing(_connect()) as conn:
+                    state = hbnscan.preserve_item(conn, item_hash,
+                                                  preserve=not bool(body.get("undo")))
+                return self._send(200, {"state": state}) if state else self._error(
+                    404, "no such signal")
             if route == "/api/ack":
                 scope = str(body.get("scope") or "briefing")
                 target = str(body.get("id") or "")
@@ -1362,6 +1372,15 @@ async function select(hash) {
     a.target = "_blank"; a.rel = "noopener noreferrer";
     links.append(a);
   }
+  const preserve = document.createElement("button");
+  preserve.textContent = sig.preserved ? "Unkeep" : "Keep";
+  preserve.style.marginTop = "10px";
+  preserve.addEventListener("click", async () => {
+    await api("/api/preserve", {method: "POST",
+                                body: JSON.stringify({hash: sig.hash, undo: sig.preserved})});
+    sig.preserved = !sig.preserved;
+    preserve.textContent = sig.preserved ? "Unkeep" : "Keep";
+  });
   const dismiss = document.createElement("button");
   dismiss.textContent = "Not relevant";
   dismiss.style.marginTop = "10px";
@@ -1369,7 +1388,7 @@ async function select(hash) {
     await api("/api/dismiss", {method: "POST", body: JSON.stringify({hash: sig.hash})});
     selected = null; await loadState(); await loadSignals();
   });
-  links.append(document.createElement("br"), dismiss);
+  links.append(document.createElement("br"), preserve, " ", dismiss);
   pane.append(links);
   showTab("detail");
 }

@@ -1299,6 +1299,22 @@ def _print_sources(summary):
     print(describe_coverage(summary))
 
 
+def _print_retention_preview(preview):
+    print(f"Retention {preview['days']}d (cutoff {preview['cutoff']}):")
+    print(f"  {preview['removable']} of {preview['candidates']} old unflagged row(s) would be "
+          "removed")
+    if preview["kept"]:
+        print(f"  {preview['kept']} are kept because they are deliberately preserved:")
+        for group in preview["protected"]:
+            print(f"    {group['reason']}: {group['count']}")
+    if preview["removable_sample"]:
+        print("  removable includes:")
+        for row in preview["removable_sample"][:10]:
+            print(f"    {row['seen_at'][:10]}  {(row['title'] or '')[:60]}")
+    if preview["removable"] == 0:
+        print("  nothing to do")
+
+
 def _print_entity(report):
     if not report["signals"] and not report["dossiers"]:
         print(f"No stored signal or dossier mentions {report['query']!r}.")
@@ -1468,6 +1484,19 @@ def main(argv):
     sources = sub.add_parser("sources", help="source health and coverage")
     sources.add_argument("--json", action="store_true", help="machine-readable output")
 
+    preserve = sub.add_parser("preserve",
+                              help="mark a signal as deliberately preserved (immune to pruning)")
+    preserve.add_argument("item_hash", help="exact signal hash")
+    preserve.add_argument("--undo", action="store_true",
+                          help="lift the preservation mark")
+
+    retention = sub.add_parser("retention", help="what pruning would remove, and why")
+    retention.add_argument("--days", type=int, default=None,
+                           help="retention window in days (default: the setting)")
+    retention.add_argument("--prune", action="store_true",
+                           help="apply the prune instead of only previewing it")
+    retention.add_argument("--json", action="store_true", help="machine-readable output")
+
     briefing = sub.add_parser("briefing",
                               help="today: what needs attention, what changed, what is late")
     briefing.add_argument("--detail", default="standard", choices=["concise", "standard",
@@ -1520,6 +1549,33 @@ def main(argv):
                 print(json.dumps(summary, indent=2, ensure_ascii=False))
             else:
                 _print_sources(summary)
+            return 0
+
+        if args.command == "preserve":
+            state = hbnscan.preserve_item(conn, args.item_hash, preserve=not args.undo)
+            if state is None:
+                print(f"[FAIL] no signal matches {args.item_hash!r}")
+                return 2
+            kept = "pruning will keep it" if state == "preserved" else \
+                "pruning may remove it once it is unflagged and old"
+            print(f"[OK] {args.item_hash} is now {state}; {kept}")
+            return 0
+
+        if args.command == "retention":
+            days = args.days if args.days is not None else hbnscan.load_settings()[
+                "retention_days"]
+            if args.prune:
+                result = hbnscan.prune_old_items(conn, days=days)
+                conn.commit()
+                print(f"[OK] retention {days}d: removed {result['removed']} of "
+                      f"{result['candidates']} transient row(s); anything in a dossier, "
+                      "referenced by a note or action, or explicitly preserved was kept")
+                return 0
+            preview = hbnscan.retention_preview(conn, days=days)
+            if args.json:
+                print(json.dumps(preview, indent=2, ensure_ascii=False))
+            else:
+                _print_retention_preview(preview)
             return 0
 
         if args.command == "briefing":

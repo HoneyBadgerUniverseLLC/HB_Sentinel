@@ -288,7 +288,7 @@ the file is ignored, never echoed into SQL. `_coerce_setting` validates per type
 | `feed_since`, `feed_until` | string | Normalised `YYYY-MM-DD`; malformed → `""` |
 | `table_limit` | int | Clamped to `INT_SETTINGS["table_limit"]` (10–5000) |
 | `max_new_per_feed` | int | 1–500; how many new items one feed may contribute per scan. Beyond it, the feed's validators are held back so the remainder re-delivers |
-| `retention_days` | int | 7–3650; `prune_old_items` deletes only `flagged = 0` rows older than this |
+| `retention_days` | int | 7–3650; `prune_old_items` deletes unflagged rows older than this unless they are deliberately preserved |
 | `filter_severity` | enum | `all`, `high`, `medium`, `low` |
 | `filter_category` | enum | `all` plus **the active profile's** categories, resolved per call by `setting_choices()` — a frozen list would reject another profile's categories and silently reset the filter |
 | `filter_group` | enum | `all`, `watchlist`, `topic`, `core`, `context` — the last three resolved against the active profile |
@@ -1205,8 +1205,16 @@ character-class semantics), which is why the legacy predicates work.
 | `last_notified_at` | Older versions | Legacy notification cutoff retained to avoid re-sending older items |
 | `gnurl:<id>` | `_persist_aggregator_cache` | Resolved Google News destinations |
 
-**Retention.** `prune_old_items` deletes `flagged = 0` rows older than `RETENTION_DAYS` (90).
-Flagged and dismissed rows are kept forever — a dismissal is evidence.
+**Retention.** `prune_old_items` deletes unflagged rows older than `retention_days` (90 by
+default). It is a preservation boundary, not a trash collector: a row is deleted only when it
+is unflagged, past the cutoff, and not deliberately kept. Four things make a row deliberately
+kept — membership of a dossier (`dossier_items`), a research note that references it (`notes`),
+an action that cites it as evidence (`actions`), or an explicit preservation mark
+(`seen_items.preserved`, set by `preserve_item`). Flagged rows are never candidates. Dismissed
+rows are unflagged, so they age out with the transient data unless preserved. Everything
+derived from a deleted row — story bands, links, overrides, alert history and assessment
+history — goes with it; protected rows keep their history. `retention_preview` reports exactly
+what a prune would remove and keep, and why, without deleting anything.
 
 **Config durability.** `settings.json`, `.env`, `feeds.txt`, `topics.txt` and `latest_report.md`
 are all rewritten in place, so they go through `write_atomic()`: write `.{name}.tmp`, then
@@ -1885,6 +1893,8 @@ before the flag-based path, so these commands never start a scan:
 | --- | --- |
 | `briefing [--detail concise\|standard\|detailed] [--days N] [--json] [--export PATH]` | the daily answer: attention, changes, deadlines, failures, uncertainty |
 | `briefing --ack` | acknowledge the briefing and the developments it showed |
+| `preserve HASH [--undo]` | mark a signal as deliberately preserved (or lift the mark), so retention never deletes it |
+| `retention [--days N] [--json]` | preview what pruning would remove and keep, and why; `--prune` applies it |
 | `review [--days N \| --since ISO] [--dossier NAME \| --story KEY] [--json]` | what is genuinely new since the watermark; says which watermark it used |
 | `review --ack [--note TEXT]` | record that the subject has been reviewed; moves the watermark only |
 | `review --stored` | replay the last stored summary unchanged |

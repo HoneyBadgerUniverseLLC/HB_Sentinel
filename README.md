@@ -379,7 +379,10 @@ The text editors remain available for bulk work — both paths write the same fi
 ## Research workspace
 
 Collecting is the easy half. HB Briefing also keeps the work that follows: **dossiers**,
-**notes**, **actions** and **cited reports**, in the desktop app and from the shell.
+**notes**, **actions** and **cited reports**, in the desktop app and from the shell. Retention
+never deletes the work: a signal added to a dossier, referenced by a note or an action, or
+explicitly preserved with `hbnscan.py preserve` is kept, and `hbnscan.py retention` previews
+exactly what a prune would remove and why.
 
 | Tab | What it is for |
 | --- | --- |
