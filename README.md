@@ -1,10 +1,10 @@
 <p align="center"><img src="hb-classic-banner.svg" alt="HB Briefing — Independent information and research; Honey Badger Universe" width="960"></p>
 
-# HB Briefing v1.0.0
+# HB Briefing
 
 <p>
   <a href="https://james-honeybadger.github.io/HB_Briefing/"><img alt="Try the Live Demo" src="https://img.shields.io/badge/%E2%96%B6%20Try%20the%20Live%20Demo-WebAssembly-252f5e?style=for-the-badge"></a>
-  <a href="https://github.com/James-HoneyBadger/HB_Briefing/releases/latest"><img alt="Download" src="https://img.shields.io/badge/Download-v1.0.0-1d4ed8?style=for-the-badge"></a>
+  <a href="https://github.com/James-HoneyBadger/HB_Briefing/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/James-HoneyBadger/HB_Briefing?label=Download&style=for-the-badge&color=1d4ed8"></a>
 </p>
 
 **Nothing to install to see it work:** [open the WebAssembly demo](https://james-honeybadger.github.io/HB_Briefing/),
@@ -43,6 +43,10 @@ python3 hbnscan.py --serve   # the web app, in your browser
 python3 hbnscan.py --tui     # the terminal UI
 ```
 
+## What's new in 1.1
+
+The November 2026 release expands HB Briefing from feed screening into an auditable research workstation: explainable assessments, story-level evidence, change tracking, deterministic daily briefings, preservation and Continuum interchange. It also adds Docker deployment, a browser demo and OPML subscription exchange. See the [changelog](./CHANGELOG.md) and [release downloads](https://github.com/James-HoneyBadger/HB_Briefing/releases/latest).
+
 ## Install it
 
 Every major desktop platform has a package, and every package keeps your database, feeds and
@@ -50,12 +54,12 @@ key in your own user directory rather than in the program files:
 
 | Platform | Package | One-line install |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint, Pop!_OS, Kali | `.deb` | `sudo apt install ./hb-briefing_1.0.0_all.deb` |
-| Fedora, RHEL, Rocky, openSUSE | `.rpm` | `sudo dnf install ./hb-briefing-1.0.0-1.*.noarch.rpm` |
+| Debian, Ubuntu, Mint, Pop!_OS, Kali | `.deb` | `sudo apt install ./hb-briefing_1.1.0_all.deb` |
+| Fedora, RHEL, Rocky, openSUSE | `.rpm` | `sudo dnf install ./hb-briefing-1.1.0-1.*.noarch.rpm` |
 | Any x86_64 Linux | `.AppImage` | `chmod +x hb-briefing-*.AppImage && ./hb-briefing-*.AppImage` |
 | Arch, Manjaro | `PKGBUILD` | `makepkg -si` |
-| Windows 10/11 | `.exe` | run `hb-briefing-1.0.0-windows-setup.exe` (per user, no admin) |
-| macOS 10.15+ | `.dmg` | drag **HB Briefing** to *Applications* |
+| Windows 10/11 | `.exe` | run `hb-briefing-1.1.0-windows-setup.exe` (per user, no admin) |
+| macOS (Apple silicon) | `.dmg` | drag **HB Briefing** to *Applications*; Intel users can run from source |
 | iPadOS, iPhone, ChromeOS, Android | web app | run `hb-briefing-web --host 0.0.0.0` and *Add to Home Screen* |
 | Nothing installed at all | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Briefing/), or serve `dist/hb-briefing-*-wasm/` |
 | Self-hosted / homelab | Docker | `docker compose up -d` then open `http://127.0.0.1:8765/` |
@@ -66,7 +70,7 @@ manifest, a service worker and its own icons, so an iPad or a Chromebook install
 screen or shelf and keeps reading offline. Full per-platform details, including how to override
 the state directory with `HB_BRIEFING_HOME`, are in [Installing](./docs/INSTALL.md).
 
-## Five front ends, one engine
+## Five front ends, one engine — plus Docker deployment
 
 | Front end | Start it with | Best for |
 | --- | --- | --- |
@@ -431,8 +435,7 @@ actions it referenced.
 
 ## Cost, control and failure modes
 
-Nothing here requires a model. With no key the offline heuristic grades every item, the briefing
-is skipped, and the footer says so. With a key, three budgets bound the spend per scan:
+Nothing here requires a model. In offline mode the heuristic grades every item and the deterministic daily briefing remains available; only the model-generated stage-3 digest is skipped. With a key, three budgets bound the spend per scan:
 
 ```dotenv
 WATCHDOG_MAX_TRIAGE=40        # screening calls per scan; the remainder score offline
@@ -518,6 +521,8 @@ Manual equivalent:
 | [Web App and Terminal UI](./docs/WEB-APP.md) | The browser and terminal front ends, the HTTP API, scheduling and themes from each |
 | [Worked Examples](./docs/WORKED-EXAMPLES.md) | Realistic sessions: regulatory monitoring, research dossiers, story tracking, AI-free briefings, Continuum preservation, recovery |
 | [Continuum Interchange](./docs/CONTINUUM-INTERCHANGE.md) | The portable research package and the proposed Continuum-side contract |
+| [Entity Associations](./docs/ENTITY-ASSOCIATIONS.md) | Evidence-linked co-mentions and their limitations |
+| [Evidence Reporting](./docs/EVIDENCE-REPORTING.md) | Story-aware reports and evidence gaps |
 | [Security Review](./docs/SECURITY-REVIEW.md) | Findings from the targeted security review and their dispositions |
 
 HB Briefing is MIT licensed and uses only the Python standard library plus `python-dotenv`.

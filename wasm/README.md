@@ -21,7 +21,7 @@ Pyodide runs fine without it, and the page behaves identically if registration f
 
 ```bash
 python3 packaging/build.py wasm
-cd dist/hb-briefing-1.0.0-wasm
+cd dist/hb-briefing-1.1.0-wasm
 python3 -m http.server 8765
 # open http://127.0.0.1:8765/
 ```
