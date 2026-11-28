@@ -6133,6 +6133,19 @@ def write_report(conn, briefing_text=None):
     body = render_markdown(rows, masthead=False)
     lines.append(body if body.strip() else "No flagged items recorded yet.")
     write_atomic(REPORT_PATH, "\n".join(lines).rstrip("\n") + "\n")
+    # Explicit local opt-in; failure never rolls back a completed briefing.
+    continuum_root = os.getenv("HB_CONTINUUM_ARCHIVE", "").strip()
+    continuum_code = os.getenv("HB_CONTINUUM_CODE", "").strip()
+    if continuum_root and continuum_code:
+        import logging
+        try:
+            subprocess.run([sys.executable, "-m", "hb_engine.briefing_import",
+                            "--archive", continuum_root, str(REPORT_PATH)],
+                           cwd=continuum_code, check=True, timeout=30,
+                           capture_output=True, text=True)
+        except (OSError, subprocess.SubprocessError):
+            logging.getLogger(__name__).warning("Continuum briefing import failed; report retained")
+
 
 
 def check_api(log_callback=print, api_key=None):
