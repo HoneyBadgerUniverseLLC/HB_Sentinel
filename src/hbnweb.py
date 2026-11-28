@@ -925,6 +925,11 @@ PAGE = r"""<!DOCTYPE html>
 <style>
 __THEME_CSS__
   * { box-sizing:border-box; }
+  /* A visible focus ring on every interactive element: keyboard users must be able to see
+     where they are. Colour alone never carries the state; the ring is always drawn. */
+  :focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible,
+  textarea:focus-visible { outline:2px solid var(--amber); outline-offset:2px; }
   body { margin:0; background:var(--bg); color:var(--ink);
          font:14px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif; }
   header { display:flex; align-items:center; gap:16px; padding:12px 18px;

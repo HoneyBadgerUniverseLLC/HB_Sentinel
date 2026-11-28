@@ -108,6 +108,11 @@ class WebApiTest(unittest.TestCase):
         self.assertTrue(any(icon.get("purpose") == "maskable" for icon in manifest["icons"]),
                         "ChromeOS crops the icon unless a maskable one is offered")
 
+    def test_the_page_has_a_visible_focus_indicator(self):
+        _status, page = self.request("/")
+        self.assertIn(":focus-visible", page,
+                      "keyboard users must be able to see which element has focus")
+
     def test_the_state_says_which_mode_is_grading(self):
         state = self.get_json("/api/state")
         self.assertEqual(state["ai"]["mode"], hbnscan.grading_mode())

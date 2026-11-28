@@ -364,7 +364,7 @@ SCAN_RUN_EXTRA_COLUMNS = (
 
 # Bumped when a step is added to _MIGRATIONS; stored in PRAGMA user_version so a database
 # can be upgraded exactly once. Additive column sync alone cannot backfill or index.
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 SOURCE_LAYERS = ("watchlist", "topic", "heuristic", "model")
 
@@ -2144,6 +2144,7 @@ def _create_schema(conn):
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_dossier ON notes (dossier_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notes_item ON notes (item_hash)")
     conn.execute("""
         CREATE TABLE IF NOT EXISTS actions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2161,6 +2162,7 @@ def _create_schema(conn):
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_actions_status "
                  "ON actions (status, priority)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_actions_item ON actions (item_hash)")
     _ensure_dossier_snapshots(conn)
     # Assessment history: append-only, one row per judgement. The signal itself is never
     # rewritten by this table, so a re-classification cannot destroy the evidence behind it.
