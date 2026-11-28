@@ -67,6 +67,41 @@ class MigrationTest(DatabaseCase):
         self.assertEqual([tuple(r) for r in before], [tuple(r) for r in after])
         self.assertEqual(len(list(Path(self.directory.name).glob("state-backup-*.db"))), 0)
 
+    def test_backup_failure_aborts_migration(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        conn.execute("PRAGMA user_version = 10")
+        with mock.patch.object(hbnscan, "backup_database",
+                               side_effect=sqlite3.OperationalError("disk full")):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "disk full"):
+                hbnscan.migrate(conn)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 10)
+
+    def test_backup_uses_actual_connection_path_and_unique_names(self):
+        alternate = Path(self.directory.name) / "alternate.db"
+        conn = hbnscan.connect(alternate)
+        self.addCleanup(conn.close)
+        self.add_signal(conn, "Acme")
+        first = hbnscan.backup_database(conn=conn)
+        second = hbnscan.backup_database(conn=conn)
+        self.assertTrue(first.name.startswith("alternate-backup-"))
+        self.assertNotEqual(first, second)
+        with self.assertRaises(ValueError):
+            hbnscan.backup_database(alternate, conn=conn)
+        conn.execute("UPDATE seen_items SET title = 'pending'")
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                hbnscan.backup_database(conn=conn)
+        finally:
+            conn.rollback()
+        restored = hbnscan.connect(first)
+        try:
+            self.assertEqual(restored.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(restored.execute("SELECT title FROM seen_items").fetchone()[0],
+                             "Acme")
+        finally:
+            restored.close()
+
     def test_backup_database_is_a_complete_copy(self):
         conn = self.connect()
         self.add_signal(conn, "Acme")

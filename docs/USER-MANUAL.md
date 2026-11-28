@@ -658,7 +658,7 @@ not dropped: they stay pending and go out on a later scan.
 
 ### 8.7 Data
 
-- **Back up database** — writes a timestamped `watchdog_state-backup-YYYYMMDD-HHMMSS.db` next to
+- **Back up database** — writes a timestamped `watchdog_state-backup-YYYYMMDD-HHMMSS-ffffff.db` next to
   the live database using SQLite's online backup API. Safe to run during a scan, and worth doing
   before an upgrade: the first launch of a new version upgrades the schema, and this is the way
   back.
@@ -1170,10 +1170,14 @@ use with 15 feeds the database stabilises in the low tens of megabytes.
 
 ### 15.3 Backup
 
-Copy the database while no scan is running (or use `sqlite3 watchdog_state.db ".backup b.db"`).
-It is a single portable file; restore by copying it back. `feeds.txt`, `watchlist.txt`,
-`settings.json` and `.env` complete the picture — four text files and one database reproduce the
-entire installation.
+Use Settings → Data → Back up database or `sqlite3 watchdog_state.db ".backup b.db"`
+to capture committed data, including WAL transactions. To restore, stop every HB Briefing
+interface, scheduled scan and container using that database. Verify the backup with
+`sqlite3 b.db "PRAGMA integrity_check;"` (expect `ok`). Move the existing database and any
+matching `-wal` and `-shm` files together to a safe location before copying the backup into
+the original database path. Restart and verify your dossiers and signals. Never restore over
+an open database. Also back up your configuration directory, including feeds, watchlist,
+topics, settings, custom profiles and .env; protect copies containing credentials.
 
 ### 15.4 Resetting
 

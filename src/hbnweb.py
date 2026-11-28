@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing v1.0.0 - Web front end
+HB Briefing - Web front end
 
 A local web application over the same engine the desktop GUI uses: one page, one JSON API, no
 third-party packages and no build step. It serves the signal grid with filters and search, the
@@ -231,7 +231,7 @@ def state_payload():
                                            "flagged", "deep", "error")}
         log_lines = list(SCAN["log"])
     return {
-        "product": f"{hbnscan.APP_NAME} v1.0.0",
+        "product": f"{hbnscan.APP_NAME} v{hbnscan.VERSION}",
         "profile": {
             "name": hbnscan.APP_NAME,
             "file": profile_source.name if profile_source.exists() else "built-in default",

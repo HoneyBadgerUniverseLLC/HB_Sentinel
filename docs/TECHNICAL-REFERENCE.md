@@ -1156,7 +1156,7 @@ factory) and does three things in order:
 3. Ordered data steps in `_MIGRATIONS`, each guarded by `PRAGMA user_version`, then
    `user_version = SCHEMA_VERSION`.
 
-Step 3 is what makes a backfill possible at all. `SCHEMA_VERSION` is **9**:
+Step 3 is what makes a backfill possible at all. `SCHEMA_VERSION` is **11**:
 
 | Version | Step | What it does |
 | --- | --- | --- |
@@ -1169,9 +1169,11 @@ Step 3 is what makes a backfill possible at all. `SCHEMA_VERSION` is **9**:
 | 7 | — (schema only) | adds `assessment_history.dimensions` and `.rationale`, so a stored judgement keeps the axes it was made with |
 | 8 | — (schema only) | adds `story_links` (typed relationships) and `story_overrides` (reversible manual corrections) |
 | 9 | — (schema only) | adds `acknowledgments` (what the user has reviewed) and `change_summaries` (stored change reports) |
+| 10 | — (schema only) | adds explicit preservation to signals |
+| 11 | — (schema only) | indexes note and action item references for retention |
 
 Table and column creation is separate from the versioned steps: `_create_schema` and
-`_ensure_columns` are idempotent and run on every open, and the version gates only work that
+`_ensure_columns` are idempotent and run when migration is required, and the version gates only work that
 rewrites data. Before the first change to an existing database, `backup_database()`
 writes a timestamped copy through SQLite's online backup API, so an upgrade is reversible and a
 running scan is not interrupted. `.lock`-guarded atomic writes still cover the JSON/text config.

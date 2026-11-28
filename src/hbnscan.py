@@ -140,7 +140,7 @@ def is_placeholder_key(value):
     key = (value or "").strip()
     return key.lower() in PLACEHOLDER_API_KEYS or bool(PLACEHOLDER_KEY_RE.match(key))
 
-USER_AGENT = "HB-Briefing/1.0.0"
+USER_AGENT = f"HB-Briefing/{VERSION}"
 # Several government feeds reject requests that omit a feed Accept type.
 FEED_ACCEPT = (
     "application/rss+xml, application/atom+xml, application/xml, "
@@ -2488,11 +2488,8 @@ def migrate(conn):
         return version
     if conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' "
                     "AND name = 'seen_items'").fetchone()[0]:
-        try:
-            if conn.execute("SELECT 1 FROM seen_items LIMIT 1").fetchone():
-                backup_database(conn=conn)
-        except sqlite3.Error:
-            pass
+        if conn.execute("SELECT 1 FROM seen_items LIMIT 1").fetchone():
+            backup_database(conn=conn)
     _create_schema(conn)
     _ensure_columns(conn, "seen_items", SEEN_EXTRA_COLUMNS)
     _ensure_columns(conn, "feed_state", FEED_STATE_EXTRA_COLUMNS)
@@ -2512,17 +2509,29 @@ def migrate(conn):
 def backup_database(destination=None, conn=None):
     """Write a consistent copy of the database. Returns the path, or None if there is none.
 
-    Uses SQLite's online backup API, so a WAL with uncommitted writes is copied correctly
-    and a running scan is not interrupted.
+    Uses SQLite's online backup API to copy committed data, including committed WAL
+    transactions. A connection with an open write transaction must not be used.
     """
     source_path = Path(DB_PATH)
+    if conn is not None:
+        if conn.in_transaction:
+            raise sqlite3.OperationalError("Commit or roll back before backing up")
+        filename = conn.execute("PRAGMA database_list").fetchone()[2]
+        if filename:
+            source_path = Path(filename)
+        elif destination is None:
+            raise ValueError("An in-memory database requires an explicit backup destination")
     if conn is None and not source_path.exists():
         return None
     if destination is None:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         destination = source_path.with_name(
             f"{source_path.stem}-backup-{stamp}{source_path.suffix}")
     destination = Path(destination)
+    if destination.resolve() == source_path.resolve() or (
+            destination.exists() and source_path.exists()
+            and destination.samefile(source_path)):
+        raise ValueError("Backup destination must differ from the live database")
     destination.parent.mkdir(parents=True, exist_ok=True)
     source = conn or sqlite3.connect(str(source_path))
     try:
@@ -4947,7 +4956,7 @@ def _prepare_scan(log_callback):
         log_callback(f"  [!] topics.txt: {warning}")
     settings = load_settings()
     source = active_profile_path()
-    log_callback(f"[{_now_hms()}] Starting HB Briefing v1.0.0 across {len(feeds)} feed(s) "
+    log_callback(f"[{_now_hms()}] Starting HB Briefing v{VERSION} across {len(feeds)} feed(s) "
                  f"- profile {APP_NAME} "
                  f"({source.name if source.exists() else 'built-in default'}), "
                  f"{len(topics)} topic(s), {len(load_watchlist())} target rule(s)")

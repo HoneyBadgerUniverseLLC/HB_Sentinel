@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing v1.0.0 - Standalone Desktop GUI
+HB Briefing - Standalone Desktop GUI
 
 Tkinter front end over hbnscan.py: it never reimplements engine logic, only calls it. Scans run
 in a worker thread and marshal back through a queue, so the interface stays responsive.
@@ -97,7 +97,7 @@ class NewsScanApp(tk.Tk):
         apply_theme(self.settings["theme"])
         self._apply_font_scale()
 
-        self.title("HB Briefing v1.0.0")
+        self.title(f"HB Briefing v{hbnscan.VERSION}")
         self.minsize(880, 560)
         self.configure(bg=BG_MAIN)
 
@@ -255,7 +255,7 @@ class NewsScanApp(tk.Tk):
 
     def _header_subtitle(self):
         """Name the profile in force: it can change without restarting."""
-        return (f"v1.0.0  |  {hbnscan.PROFILE.get('name', hbnscan.APP_NAME)}  |  "
+        return (f"v{hbnscan.VERSION}  |  {hbnscan.PROFILE.get('name', hbnscan.APP_NAME)}  |  "
                 "Weighted triage, ranked deep reads & written briefing")
 
     def _option_menu(self, parent, var, choices, command=None):

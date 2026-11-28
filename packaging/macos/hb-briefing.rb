@@ -24,7 +24,7 @@ class HbBriefing < Formula
   def install
     venv = virtualenv_create(libexec, "python3.12")
     venv.pip_install resource("python-dotenv")
-    libexec.install Dir["*.py"], "profiles", "docs", *Dir["*.example"], "README.md", "LICENSE"
+    libexec.install Dir["*.py"], "profiles", "docs", *Dir["*.example"], "README.md", "CHANGELOG.md", "hb-classic-banner.svg", "LICENSE"
 
     %w[hb-briefing:hbnscan_gui.py hb-briefing-cli:hbnscan.py
        hb-briefing-web:hbnweb.py hb-briefing-tui:hbntui.py].each do |pair|

@@ -30,7 +30,7 @@ the web app all read the same database.
 rm -rf %{buildroot}
 install -d %{buildroot}%{_libdir}/%{slug} %{buildroot}%{_bindir}
 install -d %{buildroot}%{_datadir}/applications %{buildroot}%{_docdir}/%{slug}
-cp -a *.py profiles *.example LICENSE README.md docs %{buildroot}%{_libdir}/%{slug}/
+cp -a *.py profiles *.example LICENSE README.md CHANGELOG.md hb-classic-banner.svg docs %{buildroot}%{_libdir}/%{slug}/
 
 for pair in "hb-briefing:hbnscan_gui.py" "hb-briefing-cli:hbnscan.py" \
             "hb-briefing-web:hbnweb.py" "hb-briefing-tui:hbntui.py"; do

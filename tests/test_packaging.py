@@ -6,6 +6,7 @@ unfilled.
 """
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -51,6 +52,16 @@ class PayloadTest(unittest.TestCase):
         for name in ("hbnscan.py", "hbsimilar.py", "hbversion.py"):
             self.assertIn(name, build.WASM_MODULES)
         self.assertTrue((ROOT / "src" / build.WASM_MODULES[0]).is_file())
+
+    def test_staged_readme_documentation_links_resolve(self):
+        with tempfile.TemporaryDirectory() as directory:
+            staged = build.stage_runtime(directory)
+            readme = (staged / "README.md").read_text(encoding="utf-8")
+            links = re.findall(r"\]\(\./([^)]*)\)", readme)
+            for link in links:
+                with self.subTest(link=link):
+                    self.assertTrue((staged / link).is_file())
+            self.assertTrue((staged / "hb-classic-banner.svg").is_file())
 
     def test_declared_modules_exist(self):
         for name in build.RUNTIME_MODULES:

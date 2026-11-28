@@ -3,10 +3,10 @@
 ; and /DSourceDir pointing at the frozen tree)
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #error MyAppVersion must be supplied by packaging/build.py
 #endif
 #ifndef SourceDir
-  #define SourceDir "dist\hb-briefing-1.0.0-windows-x86_64"
+  #error SourceDir must be supplied by packaging/build.py
 #endif
 #define MyAppName "HB Briefing"
 #define MyAppPublisher "James HoneyBadger"

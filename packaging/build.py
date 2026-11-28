@@ -49,16 +49,15 @@ RUNTIME_MODULES = ("hbnscan.py", "hbnet.py", "hbrecords.py", "hbtheme.py", "hbwo
                    "hbbriefing.py", "hbconfig.py", "hbnconfig_gui.py", "hbnscan_gui.py",
                    "hbntui.py", "hbnweb.py", "hbsimilar.py", "hbicons.py", "hbversion.py")
 RUNTIME_ASSETS = ("feeds.txt.example", "watchlist.txt.example", "topics.txt.example",
-                  ".env.example", "LICENSE", "README.md", "requirements.txt")
+                  ".env.example", "LICENSE", "README.md", "CHANGELOG.md",
+                  "hb-classic-banner.svg", "requirements.txt")
 # Only what hbwasm.py needs: the engine, the similarity pass and the version. The browser app
 # runs the same scoring code, so it ships the same files.
 WASM_MODULES = ("hbwasm.py", "hbnscan.py", "hbnet.py", "hbrecords.py", "hbtheme.py",
                 "hbsimilar.py", "hbversion.py")
 # Deliberately absent from the desktop payloads: the browser adapter is only useful in the tab.
 BROWSER_ONLY = ("hbwasm.py",)
-DOC_FILES = {"README.md": "README.md", "USER-MANUAL.md": "USER-MANUAL.md",
-             "TECHNICAL-REFERENCE.md": "TECHNICAL-REFERENCE.md", "WEB-APP.md": "WEB-APP.md",
-             "INSTALL.md": "INSTALL.md"}
+DOC_FILES = {path.name: path.name for path in sorted((ROOT / "docs").glob("*.md"))}
 
 MAINTAINER = "James HoneyBadger <james-honeybadger@users.noreply.github.com>"
 HOMEPAGE = "https://github.com/James-HoneyBadger/HB_Briefing"

@@ -15,7 +15,7 @@ sha256sums=('@SHA256@')
 package() {
   install -dm755 "$pkgdir/usr/lib/$pkgname" "$pkgdir/usr/bin" \
                  "$pkgdir/usr/share/applications" "$pkgdir/usr/share/doc/$pkgname"
-  cp -a ./*.py ./profiles ./*.example ./LICENSE ./README.md ./docs "$pkgdir/usr/lib/$pkgname/"
+  cp -a ./*.py ./profiles ./*.example ./LICENSE ./README.md ./CHANGELOG.md ./hb-classic-banner.svg ./docs "$pkgdir/usr/lib/$pkgname/"
 
   local pair name script
   for pair in "hb-briefing:hbnscan_gui.py" "hb-briefing-cli:hbnscan.py" \
