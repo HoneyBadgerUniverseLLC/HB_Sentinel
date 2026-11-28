@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing v1.0.0 - Terminal UI
+HB Briefing v1.1.0 - Terminal UI
 
 A curses front end for machines without a desktop: same engine, same database, same schedule.
 It shows the signal table with severity colours, filters, search and a detail pane, and can run,

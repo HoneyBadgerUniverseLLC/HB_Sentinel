@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing v1.0.0 - Core Engine
+HB Briefing v1.1.0 - Core Engine
 
 An RSS/Atom assessment toolkit. One scan collects items, grades them, optionally verifies the
 flagged ones against their article, and writes a digest:
