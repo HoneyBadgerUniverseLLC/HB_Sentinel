@@ -331,6 +331,9 @@ python3 hbnscan.py action list --all
 python3 hbnscan.py action done 1
 python3 hbnscan.py action export action-list.md
 python3 hbnscan.py sources                                # or --json
+python3 hbnscan.py feeds list                              # one URL per line
+python3 hbnscan.py feeds import subscriptions.opml          # merge, skipping muted lines
+python3 hbnscan.py feeds export subscriptions.opml          # portable OPML
 python3 hbnscan.py entity "Acme"                          # or --json, --limit N
 ```
 

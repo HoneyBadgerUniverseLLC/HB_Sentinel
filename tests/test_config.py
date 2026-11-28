@@ -256,5 +256,46 @@ class DiagnoseTest(ConfigCase):
         self.assertIn("error", hbconfig.summarise(findings))
 
 
+class OpmlTest(ConfigCase):
+    def test_parse_opml_extracts_feed_urls_in_order_and_skips_folders(self):
+        text = """<?xml version="1.0"?>
+<opml version="2.0"><body>
+  <outline text="News" title="News">
+    <outline type="rss" text="One" xmlUrl="https://one.test/rss"/>
+    <outline type="rss" text="Two" xmlUrl="https://two.test/atom"/>
+    <outline type="rss" text="Duplicate" xmlUrl="https://one.test/rss"/>
+    <outline text="Not a feed"/>
+  </outline>
+</body></opml>"""
+        self.assertEqual(hbconfig.parse_opml(text),
+                         ["https://one.test/rss", "https://two.test/atom"])
+
+    def test_parse_opml_refuses_malformed_or_empty_files(self):
+        with self.assertRaises(ValueError):
+            hbconfig.parse_opml("<opml><body>")
+        with self.assertRaises(ValueError):
+            hbconfig.parse_opml("<opml><body><outline text=\"no xmlUrl\"/></body></opml>")
+
+    def test_import_merges_new_feeds_and_respects_muted_lines(self):
+        self.write("FEEDS_PATH", "# muted\nhttps://one.test/rss\n")
+        opml_path = Path(self.directory.name) / "subs.opml"
+        opml_path.write_text(
+            '<opml version="2.0"><body>'
+            '<outline type="rss" xmlUrl="https://one.test/rss"/>'
+            '<outline type="rss" xmlUrl="https://two.test/rss"/>'
+            '</body></opml>', encoding="utf-8")
+        added = hbconfig.import_opml(opml_path, log_callback=lambda *args: None)
+        self.assertEqual(added, ["https://two.test/rss"])
+        self.assertIn("https://one.test/rss", hbnscan.load_feeds())
+        self.assertIn("https://two.test/rss", hbnscan.load_feeds())
+
+    def test_export_round_trips_through_parse(self):
+        self.write("FEEDS_PATH", "https://b.test/rss\nhttps://a.test/rss\n")
+        target = Path(self.directory.name) / "out.opml"
+        self.assertEqual(hbconfig.export_opml(target), 2)
+        self.assertEqual(hbconfig.parse_opml(target.read_text(encoding="utf-8")),
+                         ["https://a.test/rss", "https://b.test/rss"])
+
+
 if __name__ == "__main__":
     unittest.main()

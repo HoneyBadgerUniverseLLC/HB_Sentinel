@@ -1701,6 +1701,14 @@ def main(argv):
     sources = sub.add_parser("sources", help="source health and coverage")
     sources.add_argument("--json", action="store_true", help="machine-readable output")
 
+    feeds = sub.add_parser("feeds", help="subscription management: list, OPML import and export")
+    feeds_sub = feeds.add_subparsers(dest="action", required=True)
+    feeds_sub.add_parser("list", help="print the active feed URLs")
+    feeds_import = feeds_sub.add_parser("import", help="merge an OPML file into feeds.txt")
+    feeds_import.add_argument("path")
+    feeds_export = feeds_sub.add_parser("export", help="write feeds.txt as an OPML file")
+    feeds_export.add_argument("path")
+
     preserve = sub.add_parser("preserve",
                               help="mark a signal as deliberately preserved (immune to pruning)")
     preserve.add_argument("item_hash", help="exact signal hash")
@@ -1767,6 +1775,23 @@ def main(argv):
             else:
                 _print_sources(summary)
             return 0
+
+        if args.command == "feeds":
+            import hbconfig
+            if args.action == "list":
+                for url in sorted(hbnscan._feed_file_urls(hbnscan.FEEDS_PATH)):
+                    print(url)
+                return 0
+            if args.action == "import":
+                added = hbconfig.import_opml(args.path, log_callback=print)
+                print(f"[OK] imported {len(added)} feed(s); "
+                      f"{len(added)} new, the rest already present or muted")
+                return 0
+            if args.action == "export":
+                count = hbconfig.export_opml(args.path)
+                print(f"[OK] wrote {count} feed(s) to {args.path}")
+                return 0
+            return 2
 
         if args.command == "preserve":
             state = hbnscan.preserve_item(conn, args.item_hash, preserve=not args.undo)

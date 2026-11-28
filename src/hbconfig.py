@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 import re
 from urllib.parse import urlparse
+import xml.etree.ElementTree as ET
 
 import hbnscan
 
@@ -246,6 +247,69 @@ def test_source(url, timeout=None):
         return {"ok": False, "items": 0, "error": str(exc),
                 "hint": hbnscan._feed_error_hint(exc)}
     return {"ok": True, "items": len(items), "error": "", "hint": ""}
+
+
+# --------------------------------------------------------------------------- opml
+
+
+def parse_opml(text):
+    """Feed URLs from an OPML export, skipping folders and duplicate lines.
+
+    A subscription export is a tree of `outline` elements; the ones that carry a `xmlUrl`
+    attribute are feeds. Returns the URLs in document order. Raises `ValueError` when the
+    file is not well-formed or names no feeds.
+    """
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise ValueError(f"malformed OPML: {exc}") from None
+    feeds = []
+    for outline in root.iter("outline"):
+        url = (outline.get("xmlUrl") or outline.get("xmlurl") or "").strip()
+        if url.startswith(("http://", "https://")) and url not in feeds:
+            feeds.append(url)
+    if not feeds:
+        raise ValueError("no feed URLs found in the OPML file")
+    return feeds
+
+
+def import_opml(path, log_callback=print):
+    """Merge an OPML file's feeds into feeds.txt, skipping any already mentioned.
+
+    An existing line — commented or not — counts as present, so a feed the user muted is not
+    resurrected. Returns the URLs that were added.
+    """
+    feeds = parse_opml(Path(path).read_text(encoding="utf-8"))
+    present = hbnscan._feed_file_urls(hbnscan.FEEDS_PATH, include_comments=True)
+    added = []
+    for url in feeds:
+        if url not in present:
+            add_source(url)
+            added.append(url)
+    if log_callback and added:
+        log_callback(f"[INFO] imported {len(added)} feed(s) from {path}")
+    return added
+
+
+def export_opml(path, feeds=None):
+    """Write the current feeds.txt (or an explicit list) as an OPML file."""
+    from xml.sax.saxutils import escape
+    feeds = list(feeds) if feeds is not None else sorted(
+        hbnscan._feed_file_urls(hbnscan.FEEDS_PATH))
+    outlines = "".join(
+        f'    <outline type="rss" text="{escape(url)}" xmlUrl="{escape(url)}"/>\n'
+        for url in feeds)
+    body = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<opml version="2.0">\n'
+        '  <head><title>HB Briefing subscriptions</title></head>\n'
+        '  <body>\n'
+        f'{outlines}'
+        '  </body>\n'
+        '</opml>\n'
+    )
+    hbnscan.write_atomic(Path(path), body)
+    return len(feeds)
 
 
 # --------------------------------------------------------------------------- topics

@@ -6409,7 +6409,8 @@ def cli_main(argv=None):
         sys.argv = [sys.argv[0], *argv]
     bootstrap_home()
     if sys.argv[1:2] and sys.argv[1] in ("entity", "dossier", "action", "sources", "story",
-                                         "review", "briefing", "preserve", "retention"):
+                                         "review", "briefing", "preserve", "retention",
+                                         "feeds"):
         try:
             import hbworkspace
         except ImportError as exc:
