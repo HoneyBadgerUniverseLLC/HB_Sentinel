@@ -175,5 +175,65 @@ class CliFlagTest(unittest.TestCase):
         self.assertIn("First export", buffer.getvalue())
 
 
+class DossierActivityTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        for name, value in (("DB_PATH", self.root / "state.db"),
+                            ("SETTINGS_PATH", self.root / "settings.json")):
+            patch = mock.patch.object(hbnscan, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.conn = hbnscan.init_db()
+        self.addCleanup(self.conn.close)
+        self.dossier_id = hbworkspace.create_dossier(self.conn, "Acme", "Are they expanding?")
+
+    def add_signal(self, item_hash, title):
+        self.conn.execute(
+            "INSERT INTO seen_items (item_hash, title, link, feed_url, flagged, summary, "
+            "seen_at, category, severity, entities, action, facts, confidence, deep_read, "
+            "dismissed, published, source_layer, verdict_reason) VALUES (?, ?, ?, "
+            "'https://ftc.gov/feed.xml', 1, '[Local Heuristic] Core focus.', "
+            "'2026-11-13T10:00:00', 'litigation', 'high', '{}', '', '[]', 0.9, 1, 0, "
+            "'2026-11-12', 'heuristic', 'core')",
+            (item_hash, title, f"https://e.test/{item_hash}"))
+        self.conn.commit()
+
+    def test_activity_covers_creation_evidence_notes_actions_exports_and_reviews(self):
+        self.add_signal("h1", "Acme wins permit")
+        hbworkspace.add_item(self.conn, self.dossier_id, "h1")
+        hbworkspace.add_note(self.conn, "check the permit terms", dossier_id=self.dossier_id)
+        hbworkspace.create_action(self.conn, "Call the clerk", dossier_id=self.dossier_id)
+        hbworkspace.export_report(self.conn, self.dossier_id, self.root / "r.md", "md")
+        hbnscan.acknowledge(self.conn, "dossier", "Acme")
+        self.conn.commit()
+        activity = hbworkspace.dossier_activity(self.conn, self.dossier_id, "Acme")
+        kinds = [event["kind"] for event in activity]
+        self.assertIn("created", kinds)
+        self.assertIn("added", kinds)
+        self.assertIn("noted", kinds)
+        self.assertIn("action", kinds)
+        self.assertIn("exported", kinds)
+        self.assertIn("reviewed", kinds)
+
+    def test_activity_is_chronological(self):
+        self.add_signal("h1", "Acme wins permit")
+        hbworkspace.add_item(self.conn, self.dossier_id, "h1")
+        hbworkspace.add_note(self.conn, "later note", dossier_id=self.dossier_id)
+        self.conn.commit()
+        activity = hbworkspace.dossier_activity(self.conn, self.dossier_id)
+        stamps = [event["when"] for event in activity]
+        self.assertEqual(stamps, sorted(stamps))
+
+    def test_the_report_renders_the_activity(self):
+        self.add_signal("h1", "Acme wins permit")
+        hbworkspace.add_item(self.conn, self.dossier_id, "h1")
+        report = hbworkspace.dossier_report(self.conn, self.dossier_id)
+        rendered = hbworkspace.render_report_markdown(report)
+        self.assertIn("## Activity", rendered)
+        self.assertIn("added Acme wins permit", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()

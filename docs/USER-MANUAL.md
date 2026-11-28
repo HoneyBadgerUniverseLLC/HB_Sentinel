@@ -853,7 +853,7 @@ A dossier exports the same structured report you see in its preview, in three fo
 
 | Format | Contents |
 | --- | --- |
-| `.md` | Scope, at-a-glance counts, key developments with links and dates, full timeline, open questions, actions, evidence gaps |
+| `.md` | Scope, at-a-glance counts, key developments with links and dates, full timeline, activity log (creation, evidence added, notes, actions, exports, reviews), open questions, actions, evidence gaps |
 | `.html` | Self-contained page with severity badges; every value escaped |
 | `.json` | The structured report object, for downstream tooling |
 

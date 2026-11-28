@@ -779,6 +779,59 @@ def describe_changes(changes):
     return ", ".join(parts) + f" since the export of {changes['since'].replace('T', ' ')}"
 
 
+def dossier_activity(conn, dossier_id, name=""):
+    """Chronological research activity for one dossier, across the different clocks.
+
+    Collection, assessment, annotation and review are different moments; this keeps them
+    distinct so a report can say when work happened, not just what exists. Events cover
+    creation, evidence added, notes, actions created and completed, exports, and reviews.
+    """
+    events = []
+
+    def add(when, kind, text):
+        when = (when or "").strip()
+        if when:
+            events.append({"when": when, "kind": kind, "text": text})
+
+    created = conn.execute(
+        "SELECT created_at FROM dossiers WHERE id = ?", (dossier_id,)).fetchone()
+    add(created["created_at"] if created else "", "created", "dossier created")
+
+    for row in conn.execute(
+            "SELECT di.item_hash, di.added_at, s.title FROM dossier_items di "
+            "LEFT JOIN seen_items s ON s.item_hash = di.item_hash WHERE di.dossier_id = ?",
+            (dossier_id,)):
+        label = _clean(row["title"], 120) if row["title"] else row["item_hash"][:12]
+        add(row["added_at"], "added", f"added {label}")
+
+    for row in conn.execute(
+            "SELECT body, created_at FROM notes WHERE dossier_id = ?", (dossier_id,)):
+        add(row["created_at"], "noted", f"note: {_clean(row['body'], 200)}")
+
+    for row in conn.execute(
+            "SELECT title, priority, status, created_at, completed_at FROM actions "
+            "WHERE dossier_id = ?", (dossier_id,)):
+        add(row["created_at"], "action", f"action [{row['priority']}] {_clean(row['title'], 120)}")
+        if row["status"] == "done" and row["completed_at"]:
+            add(row["completed_at"], "action", f"action completed: {_clean(row['title'], 120)}")
+
+    for row in conn.execute(
+            "SELECT created_at, path FROM dossier_snapshots WHERE dossier_id = ?",
+            (dossier_id,)):
+        target = row["path"] or "report"
+        add(row["created_at"], "exported", f"exported {_clean(target, 160)}")
+
+    if name:
+        review = conn.execute(
+            "SELECT acked_at FROM acknowledgments WHERE subject_type = 'dossier' "
+            "AND subject_id = ?", (name,)).fetchone()
+        if review:
+            add(review["acked_at"], "reviewed", "dossier reviewed")
+
+    events.sort(key=lambda entry: entry["when"])
+    return events
+
+
 def dossier_report(conn, ident, developments=5, since_last_export=False):
     """Build a cited report from stored signals, notes and actions. Returns a dict."""
     dossier = resolve_dossier(conn, ident)
@@ -866,6 +919,7 @@ def dossier_report(conn, ident, developments=5, since_last_export=False):
             for item in distinct_ranked[:max(1, int(developments))]
         ],
         "timeline": timeline,
+        "activity": dossier_activity(conn, dossier["id"], dossier["name"]),
         "notes": [{"body": note["body"], "created_at": note["created_at"]} for note in notes],
         "actions": actions,
         "gaps": _report_gaps(conn, items, dossier, evidence),
@@ -980,6 +1034,13 @@ def render_report_markdown(report):
         if entry["note"]:
             lines.append(f"  - Note: {_md(entry['note'])}")
     lines.append("")
+
+    if report.get("activity"):
+        lines.extend(["## Activity", ""])
+        for event in report["activity"]:
+            lines.append(f"- {event['when'].replace('T', ' ')[:19]} · {event['kind']} · "
+                         f"{_md(event['text'])}")
+        lines.append("")
 
     lines.extend(["## Open questions", ""])
     if not report["notes"]:
