@@ -70,6 +70,10 @@ Make the database a trustworthy place to keep research.
       with dispositions.
 - [x] Retention queries indexed on `notes(item_hash)` and `actions(item_hash)`.
 - [x] Web-app accessibility: visible `:focus-visible` indicators.
+- [x] Contrast measured for the default palette: body text on the workspace `8.82:1`, muted
+      text `5.41:1`, header text on steel `5.09:1` — all AA. The brass accent (`#A88B55`) is
+      `2.91:1` on the workspace and is reserved for the brand wordmark (logotypes are exempt
+      from the text-contrast rule); it is not used for body copy.
 - Performance measurement with synthetic data at representative scale.
 - Documentation reconciliation, packaging verification, accessibility review, removal of
   obsolete code.
