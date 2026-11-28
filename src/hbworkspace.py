@@ -371,6 +371,71 @@ def render_action_markdown(rows, title="Action list"):
     return "\n".join(lines) + "\n"
 
 
+def research_package(conn, dossier_id):
+    """A portable, hash-verified research package for interchange with HB Continuum.
+
+    Everything a dossier deliberately kept — its metadata, the evidence signals with their
+    canonical records and full assessment history, actions and the latest generated report —
+    in one self-describing JSON object. Every record is enveloped with its kind, contract and
+    id, and each carries a SHA-256 so a receiving system can verify integrity and skip
+    duplicates. This builds the package from Briefing's database only; it never opens
+    Continuum's.
+    """
+    import hashlib
+    import hbrecords
+    import hbversion
+
+    dossier = resolve_dossier(conn, dossier_id)
+    if dossier is None:
+        raise ValueError(f"no dossier matches {dossier_id!r}")
+
+    records = []
+
+    def add(record):
+        canonical = json.dumps(record.to_dict(), sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))
+        envelope = hbrecords.envelope(record)
+        envelope["sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        records.append(envelope)
+
+    items = dossier_items(conn, dossier["id"])
+    item_hashes = [item["item_hash"] for item in items]
+    add(hbrecords.dossier_from_row(dossier, signal_ids=item_hashes))
+    for item in items:
+        rows = conn.execute(
+            "SELECT * FROM seen_items WHERE item_hash = ?", (item["item_hash"],)).fetchall()
+        for row in rows:
+            add(hbrecords.article_from_row(row))
+            add(hbrecords.occurrence_from_row(row))
+            add(hbrecords.signal_from_row(row))
+            for entry in hbnscan.assessment_history(conn, item["item_hash"]):
+                add(hbrecords.assessment_for(
+                    item["item_hash"], row["link"], profile=entry.get("profile"),
+                    method=entry.get("method"), layer=entry.get("layer"),
+                    category=entry.get("category"), severity=entry.get("severity"),
+                    flagged=bool(entry.get("flagged")), confidence=entry.get("confidence") or 0.0,
+                    analysis=entry.get("analysis"), reason=entry.get("reason"),
+                    supersedes=entry.get("supersedes")))
+    for action in list_actions(conn, dossier_id=dossier["id"]):
+        add(hbrecords.action_from_row(action))
+
+    snapshot = latest_snapshot(conn, dossier["id"])
+    return {
+        "schema_version": 1,
+        "origin": {"application": hbversion.APP_NAME, "version": hbversion.VERSION},
+        "generated_at": _now(),
+        "dossier": {"id": dossier["id"], "name": dossier["name"],
+                    "summary": dossier["summary"], "kind": dossier["kind"],
+                    "status": dossier["status"], "created_at": dossier["created_at"],
+                    "updated_at": dossier["updated_at"], "signal_ids": item_hashes},
+        "notes": [{"body": note["body"], "created_at": note["created_at"]}
+                  for note in list_notes(conn, dossier_id=dossier["id"])],
+        "report": snapshot["payload"] if snapshot else "",
+        "records": records,
+        "record_count": len(records),
+    }
+
+
 # --------------------------------------------------------------------------- entities
 
 
@@ -1601,6 +1666,10 @@ def main(argv):
     report.add_argument("--since-last-export", action="store_true",
                         dest="since_last_export",
                         help="lead with what changed since the previous export")
+    package = dossier_sub.add_parser("package",
+                                      help="write a portable, hash-verified research package")
+    package.add_argument("dossier")
+    package.add_argument("--export", help="output path (.json)")
     status = dossier_sub.add_parser("status", help="set a dossier's status")
     status.add_argument("dossier")
     status.add_argument("value", choices=list(DOSSIER_STATUSES))
@@ -1936,6 +2005,21 @@ def main(argv):
                     return 0
                 path, count = export_report(conn, row["id"], args.export, args.format)
                 print(f"[OK] {count} signal(s) written to {path}")
+                return 0
+            if args.action == "package":
+                row = resolve_dossier(conn, args.dossier)
+                if row is None:
+                    print(f"[FAIL] no dossier matches {args.dossier!r}")
+                    return 2
+                package = research_package(conn, row["id"])
+                text = json.dumps(package, indent=2, ensure_ascii=False)
+                if args.export:
+                    path = Path(args.export)
+                    hbnscan.write_atomic(path, text + "\n")
+                    print(f"[OK] package written to {path} "
+                          f"({package['record_count']} record(s), each SHA-256 verified)")
+                else:
+                    print(text)
                 return 0
         print("[FAIL] nothing to do", file=sys.stderr)
         return 2

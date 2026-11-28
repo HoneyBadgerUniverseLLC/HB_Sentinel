@@ -123,7 +123,7 @@ so a column rename cannot mean two different things in two front ends.
 No front end contains pipeline logic. Each one reads the database, calls the same engine
 functions (`run_scan`, `select_signals`, `export_items`, `build_briefing`, `next_scan_delay`,
 `apply_profile`) and the same workspace functions (`dossier_report`, `dossier_activity`,
-`list_actions`, `coverage_summary`), and writes the same `settings.json`, which is why behaviour cannot diverge
+`research_package`, `list_actions`, `coverage_summary`), and writes the same `settings.json`, which is why behaviour cannot diverge
 between them. `hbworkspace` depends on `hbnscan`; the dependency never runs the other way.
 
 The engine has no `if __name__`-time side effects beyond `apply_profile()` and

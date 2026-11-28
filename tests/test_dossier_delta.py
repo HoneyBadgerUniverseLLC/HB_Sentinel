@@ -235,5 +235,65 @@ class DossierActivityTest(unittest.TestCase):
         self.assertIn("added Acme wins permit", rendered)
 
 
+class ResearchPackageTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        for name, value in (("DB_PATH", self.root / "state.db"),
+                            ("SETTINGS_PATH", self.root / "settings.json")):
+            patch = mock.patch.object(hbnscan, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.conn = hbnscan.init_db()
+        self.addCleanup(self.conn.close)
+        self.dossier_id = hbworkspace.create_dossier(self.conn, "Acme", "Are they expanding?")
+
+    def add_signal(self, item_hash, title):
+        self.conn.execute(
+            "INSERT INTO seen_items (item_hash, title, link, feed_url, flagged, summary, "
+            "seen_at, category, severity, entities, action, facts, confidence, deep_read, "
+            "dismissed, published, source_layer, verdict_reason) VALUES (?, ?, ?, "
+            "'https://ftc.gov/feed.xml', 1, '[Local Heuristic] Core focus.', "
+            "'2026-11-13T10:00:00', 'litigation', 'high', '{}', '', '[]', 0.9, 1, 0, "
+            "'2026-11-12', 'heuristic', 'core')",
+            (item_hash, title, f"https://e.test/{item_hash}"))
+        self.conn.commit()
+
+    def test_the_package_is_self_describing_and_hash_verified(self):
+        import hashlib
+        self.add_signal("h1", "Acme wins permit")
+        hbworkspace.add_item(self.conn, self.dossier_id, "h1")
+        hbworkspace.add_note(self.conn, "check the permit terms", dossier_id=self.dossier_id)
+        hbworkspace.create_action(self.conn, "Call the clerk", dossier_id=self.dossier_id)
+        hbworkspace.export_report(self.conn, self.dossier_id, self.root / "r.md", "md")
+        package = hbworkspace.research_package(self.conn, self.dossier_id)
+        self.assertEqual(package["schema_version"], 1)
+        self.assertEqual(package["origin"]["application"], "HB Briefing")
+        self.assertEqual(package["dossier"]["name"], "Acme")
+        self.assertGreater(package["record_count"], 0)
+        kinds = {record["kind"] for record in package["records"]}
+        self.assertTrue({"dossier", "article", "source_occurrence", "signal", "action"} <= kinds)
+        self.assertTrue(any(note["body"] == "check the permit terms"
+                            for note in package["notes"]))
+        self.assertTrue(package["report"], "the latest generated report is included")
+        for record in package["records"]:
+            self.assertEqual(set(record), {"kind", "contract", "id", "record", "sha256"})
+            canonical = json.dumps(record["record"], sort_keys=True, ensure_ascii=False,
+                                   separators=(",", ":"))
+            self.assertEqual(record["sha256"],
+                             hashlib.sha256(canonical.encode("utf-8")).hexdigest())
+
+    def test_the_package_is_deterministic_for_the_same_data(self):
+        self.add_signal("h1", "Acme wins permit")
+        hbworkspace.add_item(self.conn, self.dossier_id, "h1")
+        first = hbworkspace.research_package(self.conn, self.dossier_id)
+        second = hbworkspace.research_package(self.conn, self.dossier_id)
+        first_hashes = [record["sha256"] for record in first["records"]]
+        second_hashes = [record["sha256"] for record in second["records"]]
+        self.assertEqual(first_hashes, second_hashes,
+                         "re-exporting the same data must not change its integrity hashes")
+
+
 if __name__ == "__main__":
     unittest.main()

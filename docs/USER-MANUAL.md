@@ -861,6 +861,13 @@ A dossier exports the same structured report you see in its preview, in three fo
 python3 hbnscan.py dossier report 1 --export acme-fiber.html
 ```
 
+For archival into HB Continuum, `dossier package` writes a self-describing, hash-verified
+research package (see [Continuum interchange](./CONTINUUM-INTERCHANGE.md)):
+
+```bash
+python3 hbnscan.py dossier package 1 --export acme-fiber-package.json
+```
+
 The action list exports separately, ordered by status, priority and due date:
 
 ```bash

@@ -44,10 +44,13 @@ Make the database a trustworthy place to keep research.
 
 ## Increment C — Continuum interoperability
 
-- Document the interchange contract and make the export duplicate-safe and repeatable.
-- Provide import diagnostics, retry, and a local fallback when Continuum is unavailable.
-- Keep the existing report-import subprocess working; never manipulate Continuum's private
-  database directly.
+- [x] Document the interchange contract (`docs/CONTINUUM-INTERCHANGE.md`) and add a
+      duplicate-safe, hash-verified, deterministic research package
+      (`hbnscan.py dossier package NAME --export research.json`).
+- [ ] Provide import diagnostics, retry, and a local fallback when Continuum is unavailable
+      (the existing report-import subprocess stays; the package is the fallback path).
+- [x] Keep the existing report-import subprocess working; never manipulate Continuum's private
+      database directly.
 
 ## Increment D — Intelligence and inference
 
