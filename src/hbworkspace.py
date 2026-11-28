@@ -1468,6 +1468,18 @@ def main(argv):
     sources = sub.add_parser("sources", help="source health and coverage")
     sources.add_argument("--json", action="store_true", help="machine-readable output")
 
+    briefing = sub.add_parser("briefing",
+                              help="today: what needs attention, what changed, what is late")
+    briefing.add_argument("--detail", default="standard", choices=["concise", "standard",
+                                                                    "detailed"])
+    briefing.add_argument("--days", type=int, default=None,
+                          help="compare against the last N days when nothing was acknowledged")
+    briefing.add_argument("--since", default="", help="explicit start time (ISO 8601)")
+    briefing.add_argument("--json", action="store_true", help="machine-readable output")
+    briefing.add_argument("--export", help="also write the Markdown to this path")
+    briefing.add_argument("--ack", action="store_true",
+                          help="record the briefing as reviewed and stop")
+
     review = sub.add_parser(
         "review", help="what changed since you last looked, and marking that you looked")
     review.add_argument("--dossier", help="scope to one dossier, named or by id")
@@ -1508,6 +1520,27 @@ def main(argv):
                 print(json.dumps(summary, indent=2, ensure_ascii=False))
             else:
                 _print_sources(summary)
+            return 0
+
+        if args.command == "briefing":
+            import hbbriefing
+            briefing = hbbriefing.build(conn, detail=args.detail, days=args.days,
+                                        since=args.since)
+            if args.ack:
+                # The briefing is what the user read, so acknowledging it acknowledges the
+                # developments it showed rather than only moving the clock.
+                marked = hbbriefing.acknowledge(conn, briefing)
+                print(f"[OK] briefing acknowledged; {marked['signals']} development(s) marked "
+                      "as reviewed")
+                return 0
+            rendered = hbbriefing.render_markdown(briefing)
+            if args.json:
+                print(json.dumps(briefing, indent=2, ensure_ascii=False))
+            else:
+                print(rendered)
+            if args.export:
+                hbnscan.write_atomic(Path(args.export), rendered + "\n")
+                print(f"[OK] written to {args.export}")
             return 0
 
         if args.command == "review":

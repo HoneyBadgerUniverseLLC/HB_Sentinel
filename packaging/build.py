@@ -46,8 +46,8 @@ ICONS = PACKAGING / "icons"
 # Everything the application needs at run time; the tests, packaging and git metadata are not
 # installed. Adding a module here is the one place a new file has to be declared.
 RUNTIME_MODULES = ("hbnscan.py", "hbnet.py", "hbrecords.py", "hbtheme.py", "hbworkspace.py",
-                   "hbconfig.py", "hbnconfig_gui.py", "hbnscan_gui.py", "hbntui.py",
-                   "hbnweb.py", "hbsimilar.py", "hbicons.py", "hbversion.py")
+                   "hbbriefing.py", "hbconfig.py", "hbnconfig_gui.py", "hbnscan_gui.py",
+                   "hbntui.py", "hbnweb.py", "hbsimilar.py", "hbicons.py", "hbversion.py")
 RUNTIME_ASSETS = ("feeds.txt.example", "watchlist.txt.example", "topics.txt.example",
                   ".env.example", "LICENSE", "README.md", "requirements.txt")
 # Only what hbwasm.py needs: the engine, the similarity pass and the version. The browser app

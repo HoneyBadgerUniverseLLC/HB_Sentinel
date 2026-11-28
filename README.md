@@ -102,6 +102,14 @@ fresh, and several outlets repeating one story are shown as delivery hosts, not 
 corroboration. The breakdown is stored with the assessment, so history explains itself, and it
 is returned by the API and shown in the web detail pane.
 
+**A daily briefing that works without a model.** `hbnscan.py briefing` composes what needs
+attention today from everything stored: a short priority list (one entry per story, repeats folded
+rather than counted), what changed against your last review, revised judgements with both sides,
+dossiers that moved, overdue and approaching deadlines, feeds that could not be read, and an
+explicit list of what the briefing *cannot* establish. Concise, standard and detailed levels cap
+the lists rather than adding sections. `briefing --ack` marks the developments it showed as
+reviewed — nothing is dismissed. The web app's *Briefing* tab opens with the same composition.
+
 **What changed, not what exists.** Collection and review are separate clocks: acknowledging a
 subject records that you looked, without dismissing or deleting anything. `hbnscan.py review`
 then answers the question that actually matters — *what is different since I last looked* — and

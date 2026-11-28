@@ -152,6 +152,7 @@ with every edit, so this map names the entry points instead; follow the banner c
 | scheduling | `run_daemon` | headless loop |
 | explanation | `explain_assessment`, `cluster_coverage`, `cluster_coverage_map` | the axes behind a priority, with a reason for each |
 | change intelligence | `acknowledge`, `review_state`, `changes_since`, `review_subject`, `render_changes`, `save_change_summary` | what is new against a watermark the user controls |
+| briefing centre | `hbbriefing.build`, `render_markdown`, `acknowledge` | the daily answer, composed deterministically from everything above |
 | dismissals / reclassify | `dismiss_item`, `reclassify` | auditable state transitions |
 | report | `_report_summary`, `_report_new_section`, `write_report` | `latest_report.md` |
 | CLI | `_apply_cli_schedule`, `__main__` dispatch | flags, and the `dossier`/`action`/`sources` hand-off |
@@ -1031,7 +1032,49 @@ requests. Triage still works from the feed summary — only article-level verifi
 - Returns the Markdown only when a briefing was actually produced, which is how the report
   distinguishes a fresh digest from a carried-over one.
 
-### 13.2 `write_report(conn, briefing_text)`
+### 13.2 The Daily Briefing Centre (`hbbriefing`)
+
+`build_briefing` above is stage 3 of a scan: a model-written digest of the batch just collected.
+The **briefing centre** is a different artefact — a deterministic composition of everything
+stored, answering "what needs me today" without a key, a network or a model.
+
+`hbbriefing.build(conn, detail="standard", days=None, since="", now=None, save=True)` composes:
+
+| Section | Source | Rule |
+| --- | --- | --- |
+| `overview` | counts | a few framing sentences, never a restatement of the lists |
+| `attention` | visible signals, priority order | unacknowledged only, **one entry per story**; repeats are folded and counted, and a story with any acknowledged member is treated as reviewed |
+| `watchlist_activity` | signals in the window | `source_layer = 'watchlist'` or a `rule:` verdict reason |
+| `story_updates` | change summary | an existing story that gained a report |
+| `revised_assessments` | change summary | judgement changes with both sides |
+| `dossier_updates` | dossiers | `updated_at` inside the window |
+| `deadlines` | actions | split into `overdue` and `upcoming`; completed work excluded |
+| `actions` | actions | `open` / `in_progress` only |
+| `source_failures` | `hbworkspace.source_health` | `failing`, `never`, `stale` — one definition of health |
+| `lower_priority` | change summary | new signals that did not earn a place |
+| `uncertainty` | the explanation axes | thin evidence, unresolved publishers, folded copies |
+
+**Detail levels cap the lists, not the sections.** `concise`, `standard` and `detailed` set the
+per-section limits and the deadline horizon; a section with nothing in it is omitted rather than
+padded, so a quiet day is short at every level. `CAPS` and `DEADLINE_DAYS` are the only knobs.
+
+**Acknowledging a briefing acknowledges what it showed.** `hbbriefing.acknowledge(conn,
+briefing)` records the `briefing` watermark *and* every `attention` entry as a reviewed signal.
+Without that, moving the clock would leave each signal unacknowledged and the next briefing would
+repeat precisely what was just read. Nothing is dismissed: the rows and their history stay.
+
+Reviewing one outlet's report reviews the development, so a story with an acknowledged member is
+skipped as a whole. Otherwise the same event reappears the next morning under a different
+headline, which is exactly the repetition the acknowledgement exists to stop.
+
+**Determinism.** No model call, no network, no mutation of signals. Given the same database and
+the same `now`, the rendering is identical — the test pins that. A future model-enhanced briefing
+belongs in a separate field; it must not replace this one or overwrite user notes.
+
+The reading order is the promise: overview, then the small priority list, then what changed, then
+deadlines and failures, then what could not be established.
+
+### 13.3 `write_report(conn, briefing_text)`
 
 The report is rendered through the same code path as the exports (`render_markdown`), so the two
 can never drift. Structure:
@@ -1840,6 +1883,8 @@ before the flag-based path, so these commands never start a scan:
 
 | Command | Behaviour |
 | --- | --- |
+| `briefing [--detail concise\|standard\|detailed] [--days N] [--json] [--export PATH]` | the daily answer: attention, changes, deadlines, failures, uncertainty |
+| `briefing --ack` | acknowledge the briefing and the developments it showed |
 | `review [--days N \| --since ISO] [--dossier NAME \| --story KEY] [--json]` | what is genuinely new since the watermark; says which watermark it used |
 | `review --ack [--note TEXT]` | record that the subject has been reviewed; moves the watermark only |
 | `review --stored` | replay the last stored summary unchanged |

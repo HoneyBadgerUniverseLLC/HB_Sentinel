@@ -54,6 +54,12 @@ beyond your own machine.
 - **Filters that stick** — severity, category, priority, publication recency, order and row
   limit are ordinary settings: the web app saves them as you change them and restores them on the next visit, so a
   reload or a scan never puts the grid back to defaults.
+- **Briefing → Today** — the deterministic briefing: the priority list (one entry per story),
+  what changed against your last review, revised judgements, dossier movement, overdue and
+  approaching deadlines, failing sources, and what the briefing cannot establish. `Mark reviewed`
+  records the briefing and the developments it showed as acknowledged; nothing is dismissed. The
+  stage-3 model digest follows it in the same tab when one exists. Served as
+  `/api/briefing/today?detail=concise|standard|detailed` (a GET, so it never writes).
 - **Theme** — six palettes, shared with the desktop app and generated from one table.
 - **Export** — one click downloads the current signal set as HTML; every other format is served
   by the same endpoint (`/api/export?fmt=md|csv|json|docx|txt`).
@@ -120,6 +126,7 @@ Useful for scripting or a dashboard of your own.
 | POST | `/api/scan` | start a scan (409 when one is running) |
 | POST | `/api/scan/cancel` | request cancellation |
 | POST | `/api/dismiss` | `{"hash": "...", "undo": false}` |
+| POST | `/api/ack` | `{"scope": "briefing"}` acknowledges the briefing and the developments it showed; `{"scope": "signal"\|"story"\|"dossier", "id": "..."}` acknowledges one subject. Never dismisses |
 | POST | `/api/settings` | persist `profile`, `feed_since`, `feed_until`, `table_limit`, `row_order`, `filter_*`, `topics_as_feeds`, `theme`, `auto_scan`, `scan_interval_minutes`, `scan_window_start`, `scan_window_end` |
 
 Mutating calls need `X-HB-Token: <token>` (or a valid `hb_session` cookie); the page's own

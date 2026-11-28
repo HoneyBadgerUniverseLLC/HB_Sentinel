@@ -195,6 +195,40 @@ class WebApiTest(unittest.TestCase):
         self.assertIn("Why this priority", page)
         self.assertIn("sig.explain.because", page)
 
+    def test_the_briefing_centre_is_available_as_json(self):
+        briefing = self.get_json("/api/briefing/today?detail=concise")
+        self.assertEqual(briefing["detail"], "concise")
+        self.assertIn("attention", briefing)
+        self.assertTrue(briefing["window"]["basis"])
+        # A GET must not write a stored summary.
+        self.assertEqual(self.conn_count("change_summaries"), 0)
+
+    def test_acknowledging_the_briefing_marks_what_it_showed(self):
+        status, body = self.request("/api/ack", method="POST", body={"scope": "briefing"},
+                                    token=self.TOKEN)
+        self.assertEqual(status, 200, body)
+        marked = json.loads(body)
+        self.assertTrue(marked["briefing"])
+        self.assertEqual(marked["signals"], 2, "both visible signals were shown")
+        self.assertEqual(self.get_json("/api/briefing/today")["attention"], [])
+        # Acknowledging is not dismissing: the rows are still there.
+        self.assertEqual(self.get_json("/api/signals")["total"], 2)
+
+    def test_ack_requires_the_token_and_a_known_scope(self):
+        status, _body = self.request("/api/ack", method="POST", body={"scope": "briefing"})
+        self.assertEqual(status, 403)
+        status, _body = self.request("/api/ack", method="POST", body={"scope": "horoscope"},
+                                     token=self.TOKEN)
+        self.assertEqual(status, 400)
+
+    def conn_count(self, table):
+        import sqlite3
+        conn = sqlite3.connect(str(hbnscan.DB_PATH))
+        try:
+            return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        finally:
+            conn.close()
+
     def test_state_counts_flagged_and_undated(self):
         state = self.get_json("/api/state")
         self.assertEqual(state["counts"]["flagged"], 2)

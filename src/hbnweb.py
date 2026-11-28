@@ -747,6 +747,18 @@ class Handler(BaseHTTPRequestHandler):
             if route.startswith("/api/signal/"):
                 found = one_signal(route.rsplit("/", 1)[-1])
                 return self._send(200, found) if found else self._error(404, "no such signal")
+            if route == "/api/briefing/today":
+                import hbbriefing
+                detail = query.get("detail", "standard")
+                if detail not in hbbriefing.DETAIL_LEVELS:
+                    detail = "standard"
+                days = _int_param(query, "days", 0)
+                with closing(_connect()) as conn:
+                    # A GET must not write, so the summary is not persisted here; `briefing
+                    # --ack` and `review` are where state changes.
+                    found = hbbriefing.build(conn, detail=detail,
+                                             days=days if days > 0 else None, save=False)
+                return self._send(200, found)
             if route == "/api/briefing":
                 return self._send(200, briefing_payload())
             if route == "/api/settings":
@@ -803,6 +815,22 @@ class Handler(BaseHTTPRequestHandler):
                     state = hbnscan.dismiss_item(conn, item_hash, undo=bool(body.get("undo")))
                 return self._send(200, {"state": state}) if state else self._error(
                     404, "no such signal")
+            if route == "/api/ack":
+                scope = str(body.get("scope") or "briefing")
+                target = str(body.get("id") or "")
+                if scope == "briefing":
+                    import hbbriefing
+                    with closing(_connect()) as conn:
+                        briefing = hbbriefing.build(conn, save=False)
+                        marked = hbbriefing.acknowledge(conn, briefing)
+                    return self._send(200, marked)
+                if scope in ("signal", "story", "dossier"):
+                    if not target:
+                        return self._error(400, "id is required for that scope")
+                    with closing(_connect()) as conn:
+                        when = hbnscan.acknowledge(conn, scope, target)
+                    return self._send(200, {"acknowledged": True, "at": when})
+                return self._error(400, f"unknown scope {scope!r}")
             if route == "/api/settings":
                 return self._send(200, update_settings(body))
             return self._error(404, "not found")
@@ -955,7 +983,11 @@ __THEME_CSS__
   .tabs button.on { background:var(--amber); color:var(--bg); border-color:transparent; }
   pre.log { margin:0; padding:10px 14px; font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
             color:var(--muted); white-space:pre-wrap; word-break:break-word; }
-  .brief { padding:12px 16px; white-space:pre-wrap; }
+  .brief { padding:12px 16px; overflow:auto; font-size:13px; }
+  .brief h2 { font-size:15px; margin:0 0 8px; }
+  .brief h3 { font-size:13px; margin:16px 0 6px; color:var(--amber); }
+  .brief ul { margin:0; padding-left:18px; }
+  .brief pre { white-space:pre-wrap; }
   .empty { color:var(--muted); padding:24px 16px; }
   .dot { width:8px; height:8px; border-radius:50%; display:inline-block; background:var(--muted); }
   .dot.on { background:var(--green); animation:pulse 1.2s infinite; }
@@ -1343,10 +1375,60 @@ async function select(hash) {
 }
 
 async function loadBriefing() {
-  const data = await api("/api/briefing");
-  $("paneBrief").textContent = data.content
-    ? (data.created_at ? "Briefed " + data.created_at + "\n\n" : "") + data.content
-    : "No briefing yet. A briefing is written when a scan runs with an LLM key configured.";
+  const pane = $("paneBrief");
+  pane.replaceChildren();
+  // The deterministic briefing first: it exists without a key, and it is what the user acts on.
+  const today = await api("/api/briefing/today?detail=standard");
+  const add = (tag, text, cls) => {
+    const el = esc(tag, text);
+    if (cls) el.className = cls;
+    pane.append(el);
+    return el;
+  };
+  add("h2", "Today");
+  add("p", today.overview.join(" "));
+  const section = (title, entries, render) => {
+    if (!entries || !entries.length) return;
+    add("h3", title);
+    const ul = document.createElement("ul");
+    for (const entry of entries) ul.append(esc("li", render(entry)));
+    pane.append(ul);
+  };
+  const line = (entry) => "[" + entry.severity + "] " + entry.title + " — " +
+    entry.priority + " (" + entry.precedence + "), " + (entry.source || "unknown source");
+  section("Priority developments", today.attention, line);
+  section("Watchlist activity", today.watchlist_activity, line);
+  section("New developments in existing stories", today.story_updates,
+          (entry) => "[" + entry.severity + "] " + entry.title + " — " + entry.source);
+  section("Revised assessments", today.revised_assessments,
+          (entry) => entry.title + ": " + entry.from.severity + " → " + entry.to.severity);
+  section("Research dossiers", today.dossier_updates,
+          (entry) => entry.name + " — " + entry.items + " signal(s)");
+  section("Overdue", today.deadlines.overdue,
+          (entry) => entry.title + " — due " + entry.due_date + " (" + entry.days + " late)");
+  section("Approaching", today.deadlines.upcoming,
+          (entry) => entry.title + " — due " + entry.due_date);
+  section("Sources that could not be read", today.source_failures,
+          (entry) => entry.source + ": " + entry.status);
+  section("What this briefing cannot tell you", today.uncertainty, (entry) => entry);
+  if (today.lower_priority.count) {
+    add("p", today.lower_priority.count + " further new signal(s) did not earn a place above.");
+  }
+  const ack = document.createElement("button");
+  ack.textContent = "Mark reviewed";
+  ack.style.marginTop = "12px";
+  ack.onclick = async () => {
+    await api("/api/ack", {method: "POST", body: JSON.stringify({scope: "briefing"})});
+    await loadBriefing();
+  };
+  pane.append(ack);
+
+  // The model-written digest, when one exists, stays separate rather than replacing this.
+  const digest = await api("/api/briefing");
+  if (digest.content) {
+    add("h3", "Model digest" + (digest.created_at ? " (" + digest.created_at + ")" : ""));
+    add("pre", digest.content);
+  }
 }
 
 function showTab(which) {

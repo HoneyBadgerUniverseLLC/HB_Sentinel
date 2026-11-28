@@ -13,7 +13,9 @@ HB Briefing is a toolkit for assessing RSS/Atom feeds. It watches the feeds you 
 decides which items are genuine signals, and surfaces them — ranked, explained, briefed and
 optionally mailed to you. It works **with no API key**: a deterministic offline heuristic
 scores every headline. Add an LLM key and two more stages light up: article deep reads (which
-confirm, promote or reject a candidate) and a written executive briefing.
+confirm, promote or reject a candidate) and a written executive briefing. A deterministic daily
+briefing — `hbnscan.py briefing` — is always available, because it is composed from stored
+signals rather than written by a model.
 
 It is configurable in three places, and all three layer:
 
@@ -374,6 +376,7 @@ targets syntax are in
 | See the model's reasoning | Select a row — the detail pane shows assessment, facts, confidence |
 | Re-sort | Click a column heading, or pick an order in the Rows bar |
 | Limit table size | **Rows:** box (50–5000) |
+| See what needs attention today | `python3 hbnscan.py briefing` (§12) |
 | Read the narrative summary | **AI Briefing** tab |
 | Change colours or text size | **Settings → Appearance** (six themes, 80–150 % text) |
 | Use a browser instead of the desktop window | `python3 hbnscan.py --serve` (§2) |
@@ -392,6 +395,7 @@ targets syntax are in
 | Command | Effect |
 | --- | --- |
 | `python3 hbnscan.py` | One scan |
+| `python3 hbnscan.py briefing` | Deterministic daily briefing: what needs attention, what changed, deadlines, failing sources, and what it cannot establish. `--detail concise\|standard\|detailed`, `--days N`, `--since ISO`, `--json`, `--export PATH`, `--ack` |
 | `python3 hbnscan.py --check` | Validate the LLM connection and print a sample verdict |
 | `python3 hbnscan.py --daemon` (or `--watch`) | Loop scans per `settings.json` schedule; `Ctrl+C` stops |
 | `python3 hbnscan.py --export FILE` | Export signals; format inferred from extension |
