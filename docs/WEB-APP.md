@@ -51,6 +51,8 @@ beyond your own machine.
 - **Keep** a row: the detail pane's *Keep* button marks it explicitly preserved, so retention
   never deletes it; the pane also shows the **assessment history** — every judgement recorded for
   the row, newest first, so a changed verdict explains itself.
+- **Add to dossier** from the detail pane: a select of the existing dossiers (archived ones are
+  marked) plus an *Add to dossier* button, so evidence can be filed without leaving the grid.
 - **Schedule** — on/off, interval and the scanning window, in one bar above the grid (see §3). Each
   change is saved the moment you make it; there is no *Apply* step and no state that a scan can
   reset.
@@ -122,6 +124,7 @@ Useful for scripting or a dashboard of your own.
 | GET | `/api/state` | profile, counts, AI mode, schedule, scan state, log tail |
 | GET | `/api/signals?severity=&category=&group=&recent=&order=&query=&limit=&offset=` | rows + total (`recent` is `all`, `1d`, `3d`, `7d` or `30d`, on publication time) |
 | GET | `/api/signal/<hash>` | one row, with facts, entities and the `story` summary (count and publishers) |
+| GET | `/api/dossiers` | list of dossiers (`id`, `name`, `status`), archived included |
 | GET | `/api/briefing` | latest digest |
 | GET | `/api/settings` | web-editable settings |
 | GET | `/api/log` | scan log lines |
@@ -129,6 +132,7 @@ Useful for scripting or a dashboard of your own.
 | POST | `/api/scan` | start a scan (409 when one is running) |
 | POST | `/api/scan/cancel` | request cancellation |
 | POST | `/api/dismiss` | `{"hash": "...", "undo": false}` |
+| POST | `/api/dossiers/add` | `{"dossier": "<name or id>", "hash": "..."}` adds a signal to a dossier; idempotent, returns `{"added": bool}` |
 | POST | `/api/ack` | `{"scope": "briefing"}` acknowledges the briefing and the developments it showed; `{"scope": "signal"\|"story"\|"dossier", "id": "..."}` acknowledges one subject. Never dismisses |
 | POST | `/api/settings` | persist `profile`, `feed_since`, `feed_until`, `table_limit`, `row_order`, `filter_*`, `topics_as_feeds`, `theme`, `auto_scan`, `scan_interval_minutes`, `scan_window_start`, `scan_window_end` |
 

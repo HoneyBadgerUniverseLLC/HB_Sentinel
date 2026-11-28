@@ -753,6 +753,13 @@ class Handler(BaseHTTPRequestHandler):
             if route.startswith("/api/signal/"):
                 found = one_signal(route.rsplit("/", 1)[-1])
                 return self._send(200, found) if found else self._error(404, "no such signal")
+            if route == "/api/dossiers":
+                import hbworkspace
+                with closing(_connect()) as conn:
+                    dossiers = hbworkspace.list_dossiers(conn, include_archived=True)
+                return self._send(200, {"dossiers": [
+                    {"id": row["id"], "name": row["name"], "status": row["status"]}
+                    for row in dossiers]})
             if route == "/api/briefing/today":
                 import hbbriefing
                 detail = query.get("detail", "standard")
@@ -830,6 +837,18 @@ class Handler(BaseHTTPRequestHandler):
                                                   preserve=not bool(body.get("undo")))
                 return self._send(200, {"state": state}) if state else self._error(
                     404, "no such signal")
+            if route == "/api/dossiers/add":
+                import hbworkspace
+                item_hash = str(body.get("hash") or "")
+                ident = str(body.get("dossier") or "")
+                if not item_hash or not ident:
+                    return self._error(400, "hash and dossier are required")
+                with closing(_connect()) as conn:
+                    row = hbworkspace.resolve_dossier(conn, ident)
+                    if row is None:
+                        return self._error(404, f"no dossier matches {ident!r}")
+                    added = hbworkspace.add_item(conn, row["id"], item_hash)
+                return self._send(200, {"added": bool(added), "dossier_id": row["id"]})
             if route == "/api/ack":
                 scope = str(body.get("scope") or "briefing")
                 target = str(body.get("id") or "")
@@ -1415,6 +1434,37 @@ async function select(hash) {
   });
   links.append(document.createElement("br"), preserve, " ", dismiss);
   pane.append(links);
+
+  // A signal belongs in a dossier when it is evidence, and the web app must be able to put
+  // it there without leaving the detail pane. Dossiers are listed on demand; the add is a
+  // POST that records the same membership the desktop and CLI write.
+  const dossiers = await api("/api/dossiers");
+  const dossierRow = document.createElement("p");
+  dossierRow.style.marginTop = "10px";
+  if (!dossiers.dossiers.length) {
+    dossierRow.append(esc("span", 'No dossiers yet. Create one with: hbnscan.py dossier new "Name"'));
+  } else {
+    const select = document.createElement("select");
+    select.style.maxWidth = "240px";
+    for (const d of dossiers.dossiers) {
+      const opt = document.createElement("option");
+      opt.value = d.name;
+      opt.textContent = d.name + (d.status === "archived" ? " (archived)" : "");
+      select.append(opt);
+    }
+    const addBtn = document.createElement("button");
+    addBtn.textContent = "Add to dossier";
+    addBtn.style.marginLeft = "8px";
+    addBtn.addEventListener("click", async () => {
+      const result = await api("/api/dossiers/add", {
+        method: "POST",
+        body: JSON.stringify({dossier: select.value, hash: sig.hash})
+      });
+      addBtn.textContent = result.added ? "Added" : "Already there";
+    });
+    dossierRow.append(select, addBtn);
+  }
+  pane.append(dossierRow);
   showTab("detail");
 }
 

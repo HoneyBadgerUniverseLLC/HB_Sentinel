@@ -258,6 +258,38 @@ class WebApiTest(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["severity"], "high")
 
+    def test_dossiers_are_listed_and_a_signal_can_be_assigned(self):
+        import hbworkspace
+        conn = hbnscan.init_db()
+        hbworkspace.create_dossier(conn, "Acme", "Watch Acme")
+        conn.close()
+
+        dossiers = self.get_json("/api/dossiers")["dossiers"]
+        self.assertEqual([row["name"] for row in dossiers], ["Acme"])
+
+        status, body = self.request("/api/dossiers/add", method="POST",
+                                    body={"dossier": "Acme", "hash": "h1"},
+                                    token=self.TOKEN)
+        self.assertEqual(status, 200, body)
+        self.assertTrue(json.loads(body)["added"])
+        # The same assignment is idempotent, not an error.
+        status, body = self.request("/api/dossiers/add", method="POST",
+                                    body={"dossier": "Acme", "hash": "h1"},
+                                    token=self.TOKEN)
+        self.assertEqual(status, 200, body)
+        self.assertFalse(json.loads(body)["added"])
+
+    def test_dossier_assignment_requires_the_token_and_both_fields(self):
+        status, _body = self.request("/api/dossiers/add", method="POST",
+                                     body={"dossier": "Acme", "hash": "h1"})
+        self.assertEqual(status, 403)
+        status, _body = self.request("/api/dossiers/add", method="POST",
+                                     body={"hash": "h1"}, token=self.TOKEN)
+        self.assertEqual(status, 400)
+        status, _body = self.request("/api/dossiers/add", method="POST",
+                                     body={"dossier": "Acme"}, token=self.TOKEN)
+        self.assertEqual(status, 400)
+
     def conn_count(self, table):
         import sqlite3
         conn = sqlite3.connect(str(hbnscan.DB_PATH))
