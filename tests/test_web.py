@@ -240,6 +240,19 @@ class WebApiTest(unittest.TestCase):
                                      token=self.TOKEN)
         self.assertEqual(status, 400)
 
+    def test_the_detail_pane_carries_the_assessment_history(self):
+        conn = hbnscan.init_db()
+        try:
+            hbnscan.record_assessment(conn, "h1", link="https://e.test/a",
+                                      method="heuristic", layer="heuristic",
+                                      category="policy", severity="high")
+            conn.commit()
+        finally:
+            conn.close()
+        history = self.get_json("/api/signal/h1")["history"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["severity"], "high")
+
     def conn_count(self, table):
         import sqlite3
         conn = sqlite3.connect(str(hbnscan.DB_PATH))

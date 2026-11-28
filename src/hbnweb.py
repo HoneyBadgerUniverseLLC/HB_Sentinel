@@ -193,6 +193,11 @@ def one_signal(item_hash):
             payload["story"] = hbnscan.cluster_summary(conn, payload["cluster"])
     except sqlite3.Error:
         payload["story"] = None
+    try:
+        with closing(_connect()) as conn:
+            payload["history"] = hbnscan.assessment_history(conn, item_hash)
+    except sqlite3.Error:
+        payload["history"] = []
     return payload
 
 
@@ -1362,6 +1367,21 @@ async function select(hash) {
     if (sig.explain.notes && sig.explain.notes.length) {
       box.append(esc("p", sig.explain.notes.join(" ")));
     }
+    pane.append(box);
+  }
+  if (sig.history && sig.history.length) {
+    // Every judgement is kept, so "why did this change" has an answer in the pane itself.
+    const box = document.createElement("div");
+    box.className = "explain";
+    box.append(esc("div", "Assessment history"));
+    const ul = document.createElement("ul");
+    for (const entry of sig.history) {
+      const line = (entry.recorded_at || "").replace("T", " ").slice(0, 16) + "  " +
+        (entry.severity || "none") + "/" + (entry.category || "other") +
+        "  via " + (entry.method || "unknown") + "/" + (entry.layer || "unknown");
+      ul.append(esc("li", line));
+    }
+    box.append(ul);
     pane.append(box);
   }
   const links = document.createElement("p");

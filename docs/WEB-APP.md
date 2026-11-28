@@ -48,6 +48,9 @@ beyond your own machine.
 - **Run / Stop** a scan, with the live log in the *Log* tab and the digest in *Briefing*.
 - **Dismiss** a row (*Not relevant*): it leaves the grid, report, exports and alerts but stays in
   the database, auditable.
+- **Keep** a row: the detail pane's *Keep* button marks it explicitly preserved, so retention
+  never deletes it; the pane also shows the **assessment history** — every judgement recorded for
+  the row, newest first, so a changed verdict explains itself.
 - **Schedule** — on/off, interval and the scanning window, in one bar above the grid (see §3). Each
   change is saved the moment you make it; there is no *Apply* step and no state that a scan can
   reset.
