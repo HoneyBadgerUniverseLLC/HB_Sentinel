@@ -157,6 +157,7 @@ MAX_DEEP_READS = 8
 MAX_BRIEF_SIGNALS = 30
 FETCH_TIMEOUT = 15
 AI_TIMEOUT = 25
+AI_LOCAL_TIMEOUT = 120  # Local inference can take longer than hosted APIs.
 AI_MAX_ATTEMPTS = 3
 AI_MAX_RETRY_DELAY = 20.0
 AI_MAX_TOKENS_CEILING = 8000
@@ -3488,7 +3489,8 @@ def _call_deepseek(system_prompt, user_prompt, max_tokens, temperature=0.2, api_
         if key:
             headers["Authorization"] = "Bearer " + key
         try:
-            with hbnet.open_url(LLM_BASE_URL, hbnet.PURPOSE_AI, timeout=AI_TIMEOUT,
+            with hbnet.open_url(LLM_BASE_URL, hbnet.PURPOSE_AI,
+                                timeout=AI_LOCAL_TIMEOUT if ai_status()["mode"] == AI_MODE_LOCAL else AI_TIMEOUT,
                                 headers=headers, method="POST",
                                 data=_chat_payload(system_prompt, user_prompt, max_tokens,
                                                    temperature, json_mode)) as resp:

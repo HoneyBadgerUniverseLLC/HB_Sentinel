@@ -14,6 +14,22 @@ import hbnscan
 
 
 class GradingModeTest(unittest.TestCase):
+    """These assert the remote default, so they must not read the developer's own .env.
+
+    A contributor running Ollama locally has a keyless loopback endpoint configured, which is a
+    legitimate `local` provider. Pinning the endpoint keeps the assertion about the *remote*
+    case that "no key" is meant to describe.
+    """
+
+    DEFAULT_ENDPOINT = "https://api.deepseek.com/v1/chat/completions"
+
+    def setUp(self):
+        for name, value in (("LLM_BASE_URL", self.DEFAULT_ENDPOINT),
+                            ("LLM_MODEL", "deepseek-chat"), ("AI_DISABLED", False)):
+            patch = mock.patch.object(hbnscan, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def test_no_key_is_offline(self):
         self.assertEqual(hbnscan.grading_mode(api_key=""), "offline")
         self.assertIn("offline", hbnscan.describe_grading_mode(api_key=""))
@@ -162,7 +178,9 @@ class ScanBannerTest(unittest.TestCase):
             hbnscan.run_scan(log_callback=lines.append)
         banner = "\n".join(lines[:3])
         self.assertIn("grading:", banner, banner)
-        self.assertRegex(banner, r"grading: (offline heuristic|model )")
+        # A local server, a remote model and the offline heuristic are all legitimate modes;
+        # which one this machine runs depends on the developer's own .env.
+        self.assertRegex(banner, r"grading: (offline heuristic|local model |model )")
 
 
 if __name__ == "__main__":
