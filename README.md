@@ -1,3 +1,5 @@
+<p align="center"><img src="hb-classic-banner.svg" alt="HB Briefing — Independent information and research; Honey Badger Universe" width="960"></p>
+
 # HB Briefing v1.0.0
 
 <p>
