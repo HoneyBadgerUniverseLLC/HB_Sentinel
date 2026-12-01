@@ -5,7 +5,7 @@
 HB Sentinel is a local-first personal intelligence and research workstation. This roadmap is the
 practical, single-developer plan for evolving it from a feed scanner into a dependable instrument
 for evidence-based research and longitudinal analysis. It follows the Honey Badger operating
-standards and the Honey Badger Universe Contemporary Classic design standard.
+standards and the Honey Badger Universe LLC Contemporary Classic design standard.
 
 Work proceeds in five independently reviewable increments. Each increment must leave the
 application usable, and no major change begins while regressions from the current increment

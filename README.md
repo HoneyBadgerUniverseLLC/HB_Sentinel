@@ -1,4 +1,4 @@
-<p align="center"><img src="hb-classic-banner.svg" alt="HB Sentinel — Independent information and research; Honey Badger Universe" width="960"></p>
+<p align="center"><img src="hb-classic-banner.svg" alt="HB Sentinel — Independent information and research; Honey Badger Universe LLC" width="960"></p>
 
 # HB Sentinel
 
