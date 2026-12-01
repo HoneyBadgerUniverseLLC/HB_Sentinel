@@ -112,18 +112,6 @@ def jaccard(left, right):
     return len(left & right) / union if union else 0.0
 
 
-def containment(left, right):
-    """Share of the *smaller* set that both sets have, in 0.0-1.0.
-
-    Used for reporting how much two headlines have in common. Grouping does not use it on its
-    own: a substituted fact at the end of a long headline still leaves 6/7 of the shingles
-    shared, so `headline_extension()` is the rule that decides.
-    """
-    if not left or not right:
-        return 0.0
-    return len(left & right) / min(len(left), len(right))
-
-
 def similarity(left_text, right_text):
     """Convenience: shingles + Jaccard for two strings."""
     return jaccard(shingles(left_text), shingles(right_text))
@@ -139,11 +127,6 @@ def headline_text(title):
     return normalise(title, HEADLINE_LIMIT)
 
 
-def headline_shingles(title, size=SHINGLE_WORDS):
-    """Overlapping n-grams of the headline only, without the summary that dilutes them."""
-    return shingles(headline_text(title), size)
-
-
 def headline_words(title):
     """The headline as a bounded word list, for the extension test."""
     return _WORD_RE.findall(headline_text(title))
@@ -154,10 +137,12 @@ def headline_extension(left_title, right_title):
 
     This is the shape a republished wire story takes: "FTC sues Acme Fiber over deceptive
     billing" and "FTC sues Acme Fiber over deceptive billing practices". It is deliberately
-    exact: a substituted fact, an inserted word or a reordered headline is a different
-    headline, and has to earn a group from the content comparison instead. The shorter
-    headline must be a real one (`MIN_HEADLINE_WORDS`) so a generic stub cannot absorb
-    everything that starts the same way.
+    exact, and word-based rather than shingle-based: a substituted fact at the end of a long
+    headline (Ohio for Texas, twenty million for thirty million) still leaves most 4-word
+    shingles shared, so any overlap ratio would let it through. An inserted word or a
+    reordered headline is a different headline too, and has to earn a group from the content
+    comparison instead. The shorter headline must be a real one (`MIN_HEADLINE_WORDS`) so a
+    generic stub cannot absorb everything that starts the same way.
     """
     left = headline_words(left_title)
     right = headline_words(right_title)
@@ -175,11 +160,10 @@ def headline_extension(left_title, right_title):
 def group_evidence(title, excerpt, other_title, other_excerpt, threshold=DEFAULT_THRESHOLD):
     """Whether two items are the same story, and which evidence says so.
 
-    Returns `None` when they are not, or a dict:
+    Returns `None` when they are not, or `{"method", "score"}`:
 
     * `method` — `headline` or `content`, the evidence that decided it;
-    * `score` — 1.0 for a headline extension, the Jaccard score for content;
-    * `headline`, `body` — both measures, so a caller can show what was and was not shared.
+    * `score` — 1.0 for a headline extension, the Jaccard score for content.
 
     Headline agreement is checked first because it is the signal a republished wire story
     keeps; content agreement remains, so two outlets that rewrote the headline but carried the
@@ -187,16 +171,13 @@ def group_evidence(title, excerpt, other_title, other_excerpt, threshold=DEFAULT
     """
     if threshold <= 0:
         return None
+    if headline_extension(title, other_title):
+        return {"method": "headline", "score": 1.0}
     body = shingles(document_text(title, excerpt))
     other_body = shingles(document_text(other_title, other_excerpt))
-    body_score = None
-    if len(body) >= MIN_CONTENT_SHINGLES and other_body:
-        body_score = jaccard(body, other_body)
-    headline_score = containment(headline_shingles(title), headline_shingles(other_title))
-    if headline_extension(title, other_title):
-        return {"method": "headline", "score": 1.0,
-                "headline": headline_score, "body": body_score}
-    if body_score is not None and body_score >= threshold:
-        return {"method": "content", "score": body_score,
-                "headline": headline_score, "body": body_score}
+    if len(body) < MIN_CONTENT_SHINGLES or not other_body:
+        return None
+    score = jaccard(body, other_body)
+    if score >= threshold:
+        return {"method": "content", "score": score}
     return None

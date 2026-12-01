@@ -132,7 +132,7 @@ syndicated rewrite under another headline, and one near-duplicate. Those are gro
 story and the *reason* is recorded — `duplicate`, `syndicated` or `near_duplicate`, with the
 measure that decided it — because the same text appearing twice is not two outlets reporting it.
 A near-duplicate is either the same headline with a qualifier added or dropped, or a pair whose
-title and summary overlap above `WATCHDOG_SIMILARITY`; a substituted fact stays a separate
+title and summary overlap at or above `WATCHDOG_SIMILARITY`; a substituted fact stays a separate
 story. Stories that merely share a company name are shown as related and deliberately not
 merged, and source counts are reported as delivery and publisher hosts with the independence
 verdict spelled out (`single_publisher`, `multiple_hosts`, `partial` or `unknown`). Every

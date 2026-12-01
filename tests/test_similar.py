@@ -54,18 +54,6 @@ class SimilarityModuleTest(unittest.TestCase):
         self.assertEqual(hbsimilar.jaccard({"a", "b"}, {"a", "b"}), 1.0)
         self.assertEqual(hbsimilar.jaccard({"a"}, {"b"}), 0.0)
 
-    def test_containment_ignores_an_added_qualifier(self):
-        short = hbsimilar.headline_shingles("FTC sues Acme Fiber over deceptive billing")
-        longer = hbsimilar.headline_shingles(
-            "FTC sues Acme Fiber over deceptive billing practices")
-        self.assertEqual(hbsimilar.containment(short, longer), 1.0)
-        self.assertLess(hbsimilar.jaccard(short, longer), 1.0,
-                        "Jaccard is diluted by the extra words; containment is not")
-
-    def test_containment_edges(self):
-        self.assertEqual(hbsimilar.containment(set(), {"a"}), 0.0)
-        self.assertEqual(hbsimilar.containment({"a"}, {"a"}), 1.0)
-
 
 class HeadlineExtensionTest(unittest.TestCase):
     """The exact headline rule: one headline plus a qualifier at either end."""
@@ -108,15 +96,18 @@ class GroupEvidenceTest(unittest.TestCase):
 
     def test_appended_qualifier_with_a_rewritten_summary_groups(self):
         # The QA case: same headline plus a qualifier, and two outlets write their own summary.
-        evidence = hbsimilar.group_evidence(
-            "FTC sues Acme Fiber over deceptive billing",
-            "The Federal Trade Commission filed suit against Acme Fiber.",
-            "FTC sues Acme Fiber over deceptive billing practices",
-            "Regulators accuse the provider of charging for unordered services.")
+        left = ("FTC sues Acme Fiber over deceptive billing",
+                "The Federal Trade Commission filed suit against Acme Fiber.")
+        right = ("FTC sues Acme Fiber over deceptive billing practices",
+                 "Regulators accuse the provider of charging for unordered services.")
+        evidence = hbsimilar.group_evidence(left[0], left[1], right[0], right[1])
         self.assertIsNotNone(evidence)
         self.assertEqual(evidence["method"], "headline")
-        self.assertLess(evidence["body"] or 0.0, hbsimilar.DEFAULT_THRESHOLD,
-                        "the summary alone would not have grouped these")
+        summary_overlap = hbsimilar.jaccard(
+            hbsimilar.shingles(hbsimilar.document_text(*left)),
+            hbsimilar.shingles(hbsimilar.document_text(*right)))
+        self.assertLess(summary_overlap, hbsimilar.DEFAULT_THRESHOLD,
+                        "the title+summary comparison alone would not have grouped these")
 
     def test_substituted_fact_does_not_group(self):
         self.assertIsNone(hbsimilar.group_evidence(

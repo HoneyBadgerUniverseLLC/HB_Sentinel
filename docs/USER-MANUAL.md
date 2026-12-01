@@ -459,20 +459,24 @@ appearing, adjust `watchlist.txt` or the profile rather than dismissing repeated
 ### 5.6 One story, several feeds
 
 Syndicated copies are grouped as one **story**, so the same ruling covered by four publishers
-does not read as four events. Three tests decide membership, and each one records which fired:
+does not read as four events. Four tests decide membership, and each one records which fired:
 
 - **Canonical URL.** The same article linked from two feeds (tracking parameters, `www.`, the
   fragment and odd ports are ignored) is a `duplicate`.
 - **Normalised headline.** The same headline under another URL (a trailing ` - Publisher` is
   stripped) is a `syndicated` copy.
-- **A qualifier on the headline, or shared text.** One headline being the other with a word or
-  two added or dropped at either end ("… deceptive billing" / "… deceptive billing practices")
-  is a `near_duplicate`; so is a pair whose title and summary overlap by at least
-  `WATCHDOG_SIMILARITY` (default 0.7), which catches an outlet that rewrote the headline but
-  carried the same copy. A substituted fact — a different state, amount or figure — is a
-  different headline and stays a separate story, as does anything shorter than five words.
+- **A qualifier on the headline.** One headline being the other with words added or dropped at
+  either end ("… deceptive billing" / "… deceptive billing practices") is a `near_duplicate`.
+  A headline shorter than five words is not judged this way, because a generic stub would
+  absorb every follow-up.
+- **Shared copy.** A title and summary that overlap at or above `WATCHDOG_SIMILARITY` (default
+  0.7) is also a `near_duplicate`, which catches an outlet that rewrote the headline but
+  carried the same text.
 
-The near-duplicate test is deliberately conservative. A missed grouping leaves two rows you can
+A substituted fact — a different state, amount or figure — is a different headline and stays a
+separate story.
+
+The near-duplicate tests are deliberately conservative. A missed grouping leaves two rows you can
 merge by hand; a wrong one would present two events as one. When a new row joins, it adopts the
 story of its earliest sibling.
 
@@ -948,7 +952,7 @@ python3 hbnscan.py --check      # prints the active profile, categories, topics 
 Every scan prints the same line as its first log entry. A missing, unreadable or invalid file
 falls back to the default profile — the engine always starts — and an unknown name in
 `settings.json` simply resolves to the default. Switching profile does not rewrite stored
-verdicts: new scans use the new rules, and `--reclassify` (see [§5.6](#56-old-rows-and-reclassification))
+verdicts: new scans use the new rules, and `--reclassify` (see [§5.7](#57-old-rows-and-reclassification))
 re-derives the offline ones.
 
 ### 12.2 Shipped profiles

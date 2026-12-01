@@ -30,12 +30,13 @@ same for any feed set.
 16. [Notifications](#16-notifications)
 17. [Operational runbook](#17-operational-runbook)
 18. [Front ends](#18-front-ends)
-19. [Security posture](#19-security-posture)
-20. [Performance, limits and cost](#20-performance-limits-and-cost)
-21. [Extension points](#21-extension-points)
-22. [Testing and verification](#22-testing-and-verification)
-23. [Known limitations](#23-known-limitations)
-24. [Appendix: constants, CLI, files](#24-appendix-constants-cli-files)
+19. [Research workspace (`hbworkspace.py`)](#19-research-workspace-hbworkspacepy)
+20. [Security posture](#20-security-posture)
+21. [Performance, limits and cost](#21-performance-limits-and-cost)
+22. [Extension points](#22-extension-points)
+23. [Testing and verification](#23-testing-and-verification)
+24. [Known limitations](#24-known-limitations)
+25. [Appendix: constants, CLI, files](#25-appendix-constants-cli-files)
 
 ---
 
@@ -1166,7 +1167,7 @@ Step 3 is what makes a backfill possible at all. `SCHEMA_VERSION` is **12**:
 | 1 | `_backfill_source_layer` | derives `source_layer` from the legacy `[Watchlist]`/`[Topic]` prefixes |
 | 2 | `_backfill_cluster_keys` | computes `cluster_key` and `title_key` for existing rows |
 | 3 | `_backfill_feed_health` | seeds `feed_state.last_success_at` from `checked_at`, leaving HTTP status unknown rather than inventing one |
-| 4 | `_backfill_story_bands` | indexes every stored headline for the near-duplicate pass |
+| 4 | `_backfill_story_bands` | indexes every stored row for the near-duplicate pass |
 | 5 | `_ensure_dossier_snapshots` | creates the export-history table a dossier report diffs against |
 | 6 | — (schema only) | adds `assessment_history`, the append-only judgement log |
 | 7 | — (schema only) | adds `assessment_history.dimensions` and `.rationale`, so a stored judgement keeps the axes it was made with |
@@ -1781,15 +1782,34 @@ story_keys(title, link) -> (cluster_key, title_key)
   `_dedupe_key`: lower-cased, a trailing ` - Publisher` / ` | Publisher` removed, punctuation
   dropped. It identifies the story independently of which URL carried it.
 
-Membership is *either* key matching. Both are exact, which is a deliberate trade: a wrong merge
-silently hides a development, while a missed merge only shows the same event twice and is
-visible to the reader.
+Matching *either* key is enough to join a story, and both are exact. That exactness is a
+deliberate trade: a wrong merge silently hides a development, while a missed merge only shows the
+same event twice and is visible to the reader.
 
 **Adoption.** After each insert, `_scan_feed` calls
 `adopt_cluster(conn, item_hash, cluster_key, title_key)`. It looks for the earliest existing row
 sharing either key and, if found, rewrites the new row's `cluster_key` to the sibling's. Every
 member therefore points at the same key regardless of which feed arrived first, and the query is
 indexed by `cluster_key`.
+
+**Near-duplicate pass.** Identical keys cannot catch a wire story republished with a qualifier
+and its own summary, so a second pass scores candidates:
+
+- two band indexes — `story_bands` over title+summary, `story_headline_bands` over the headline
+  alone — hold MinHash sketches as LSH band keys, so only rows that already share text are
+  compared. `index_story_bands` writes both, and migration 12 rebuilds them for stored rows.
+  The headline needs its own index because a rewritten summary changes the combined sketch
+  enough that two copies of one story would share no band at all.
+- `adopt_similar` asks `hbsimilar.group_evidence` about each candidate. It answers `headline`
+  when one headline is the other with a qualifier added or dropped at either end (exact and
+  word-based, shorter headline at least `MIN_HEADLINE_WORDS`), or `content` when the
+  title+summary Jaccard is at least `SIMILARITY_THRESHOLD`. A substituted fact, an inserted
+  word or a reordered headline is a different headline.
+- a headline match outranks a content match when two candidates disagree. The winning method
+  and its score go into `story_links`, so the merge can be read back, split, and undone.
+
+The headline is judged separately because the summary drowns it: two outlets writing their own
+summary turn a 0.80 headline match into 0.14.
 
 **Typed relationships.** Membership says *which* story; `story_links` says *why*, because "the
 same text appeared twice" and "two outlets reported it" are different facts:
@@ -1798,7 +1818,7 @@ same text appeared twice" and "two outlets reported it" are different facts:
 | --- | --- | --- |
 | `duplicate` | the same canonical URL | `adopt_cluster`, method `canonical_url` |
 | `syndicated` | the same normalised headline under another URL | `adopt_cluster`, method `normalized_headline` |
-| `near_duplicate` | Jaccard over word shingles ≥ `SIMILARITY_THRESHOLD` | `adopt_similar`, method `minhash` |
+| `near_duplicate` | one headline is the other plus a qualifier, or title+summary Jaccard ≥ `SIMILARITY_THRESHOLD` | `adopt_similar`, method `headline` or `content` |
 
 `adopt_cluster` checks the canonical URL first and the headline second, so a duplicate is never
 recorded as mere syndication. Relations are recorded as they are discovered; rows stored before
@@ -1835,15 +1855,19 @@ CLI exposes the whole thing (`hbnscan.py story show|merge|split|undo`).
 
 **Limits** — worth stating plainly, and covered in §24:
 
-- A syndicated copy with a different headline *and* a different URL will not merge.
+- A syndicated copy with a different headline *and* a different URL merges only when one of the
+  two near-duplicate tests fires; otherwise it stays separate.
 - AMP, print and paywall variants of the same URL usually differ by path, so they stay separate
   unless the headline matches.
 - A recurring headline ("Weekly update") can merge unrelated items by title. Detach is the
   remedy, and the title key is only used when it is exact.
 
-Fuzzy matching and embeddings were rejected on purpose: they need a threshold that cannot be
-justified from the data, and they fail silently. The migration step `2` backfills the keys for
-rows stored before clustering existed.
+Embeddings and learned similarity were rejected on purpose: they need a model, cannot be
+explained to the reader, and fail silently. The one numeric threshold — `WATCHDOG_SIMILARITY` —
+applies only to the title+summary comparison, is visible in the settings, and every merge it
+produces records its method and can be split or undone.
+
+The migration step `2` backfills the keys for rows stored before clustering existed.
 
 ### 19.9 Change intelligence
 
