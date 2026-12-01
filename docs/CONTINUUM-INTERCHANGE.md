@@ -12,7 +12,7 @@ object — the portable research package — built entirely from Briefing's own 
 ```json
 {
   "schema_version": 1,
-  "origin": {"application": "HB Sentinel", "version": "1.1.0"},
+  "origin": {"application": "HB Sentinel", "version": "1.2.0"},
   "generated_at": "2026-11-28T15:00:00",
   "dossier": {
     "id": 1, "name": "Acme fiber", "summary": "Are they building?",

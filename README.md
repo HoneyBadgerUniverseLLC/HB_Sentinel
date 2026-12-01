@@ -56,11 +56,11 @@ key in your own user directory rather than in the program files:
 
 | Platform | Package | One-line install |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint, Pop!_OS, Kali | `.deb` | `sudo apt install ./hb-briefing_1.1.0_all.deb` |
-| Fedora, RHEL, Rocky, openSUSE | `.rpm` | `sudo dnf install ./hb-briefing-1.1.0-1.*.noarch.rpm` |
+| Debian, Ubuntu, Mint, Pop!_OS, Kali | `.deb` | `sudo apt install ./hb-briefing_1.2.0_all.deb` |
+| Fedora, RHEL, Rocky, openSUSE | `.rpm` | `sudo dnf install ./hb-briefing-1.2.0-1.*.noarch.rpm` |
 | Any x86_64 Linux | `.AppImage` | `chmod +x hb-briefing-*.AppImage && ./hb-briefing-*.AppImage` |
 | Arch, Manjaro | `PKGBUILD` | `makepkg -si` |
-| Windows 10/11 | `.exe` | run `hb-briefing-1.1.0-windows-setup.exe` (per user, no admin) |
+| Windows 10/11 | `.exe` | run `hb-briefing-1.2.0-windows-setup.exe` (per user, no admin) |
 | macOS (Apple silicon) | `.dmg` | drag **HB Sentinel** to *Applications*; Intel users can run from source |
 | iPadOS, iPhone, ChromeOS, Android | web app | run `hb-briefing-web --host 0.0.0.0` and *Add to Home Screen* |
 | Nothing installed at all | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Sentinel/), or serve `dist/hb-briefing-*-wasm/` |
