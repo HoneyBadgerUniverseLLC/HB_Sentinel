@@ -2,6 +2,8 @@
 
 # HB Sentinel
 
+*Honey Badger Universe LLC*
+
 <p>
   <a href="https://james-honeybadger.github.io/HB_Briefing/"><img alt="Try the Live Demo" src="https://img.shields.io/badge/%E2%96%B6%20Try%20the%20Live%20Demo-WebAssembly-252f5e?style=for-the-badge"></a>
   <a href="https://github.com/James-HoneyBadger/HB_Sentinel/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/James-HoneyBadger/HB_Sentinel?label=Download&style=for-the-badge&color=1d4ed8"></a>
