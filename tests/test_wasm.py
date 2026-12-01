@@ -76,6 +76,37 @@ class SampleTest(unittest.TestCase):
         self.assertEqual(result["summary"]["stories"], 4)
 
 
+class GroupingParityTest(unittest.TestCase):
+    """The page must group the same pairs the desktop does; both call `hbsimilar`."""
+
+    def analyse(self, pairs):
+        payload = json.dumps([
+            {"title": title, "link": link, "description": excerpt, "published": "2026-11-12"}
+            for title, link, excerpt in pairs])
+        return hbwasm.analyse(payload, "qa.json")
+
+    def test_a_republished_headline_with_its_own_summary_groups(self):
+        result = self.analyse([
+            ("FTC sues Acme Fiber over deceptive billing", "https://alpha-news.test/a",
+             "The Federal Trade Commission filed suit against Acme Fiber."),
+            ("FTC sues Acme Fiber over deceptive billing practices",
+             "https://beta-wire.test/b",
+             "Regulators accuse the provider of charging for unordered services."),
+        ])
+        self.assertEqual(result["summary"]["stories"], 1)
+        scores = [row["similarity"] for row in result["rows"] if row["similarity"]]
+        self.assertEqual(scores, [1.0], "a qualifier-only difference is an exact match")
+
+    def test_a_substituted_fact_stays_separate(self):
+        result = self.analyse([
+            ("Acme Fiber outage hits Ohio customers", "https://gamma.test/c",
+             "Service was restored after four hours, the carrier said."),
+            ("Acme Fiber outage hits Indiana customers", "https://delta.test/d",
+             "Crews worked overnight after a damaged conduit cut service."),
+        ])
+        self.assertEqual(result["summary"]["stories"], 2)
+
+
 class InputTest(unittest.TestCase):
     def test_feed_xml_becomes_items(self):
         document = hbwasm.load_document(RSS, "feed.xml")

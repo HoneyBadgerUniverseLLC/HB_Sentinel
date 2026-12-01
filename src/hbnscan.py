@@ -364,7 +364,7 @@ SCAN_RUN_EXTRA_COLUMNS = (
 
 # Bumped when a step is added to _MIGRATIONS; stored in PRAGMA user_version so a database
 # can be upgraded exactly once. Additive column sync alone cannot backfill or index.
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 SOURCE_LAYERS = ("watchlist", "topic", "heuristic", "model")
 
@@ -2319,6 +2319,19 @@ def _create_schema(conn):
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_story_bands_lookup "
                  "ON story_bands (band, sig)")
+    # The same idea over the headline alone. A rewritten summary changes the title+summary
+    # sketch enough that two republished versions of one story share no band at all, so the
+    # headline needs its own index to make them candidates for an exact comparison.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS story_headline_bands (
+            item_hash TEXT NOT NULL,
+            band INTEGER NOT NULL,
+            sig TEXT NOT NULL,
+            PRIMARY KEY (item_hash, band)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_story_headline_bands_lookup "
+                 "ON story_headline_bands (band, sig)")
 
 
 def _ensure_columns(conn, table, columns):
@@ -2395,44 +2408,66 @@ def _ensure_dossier_snapshots(conn):
 
 
 def index_story_bands(conn, item_hash_value, title, excerpt=""):
-    """Store the LSH band keys for one row, so later near-duplicates can find it cheaply."""
-    text = hbsimilar.document_text(title, excerpt)
-    sketch = hbsimilar.signature(hbsimilar.shingles(text))
-    if not sketch:
-        conn.execute("DELETE FROM story_bands WHERE item_hash = ?", (item_hash_value,))
-        return []
-    keys = hbsimilar.bands(sketch)
-    conn.execute("DELETE FROM story_bands WHERE item_hash = ?", (item_hash_value,))
-    conn.executemany(
-        "INSERT INTO story_bands (item_hash, band, sig) VALUES (?, ?, ?)",
-        [(item_hash_value, band, key) for band, key in keys])
+    """Store the LSH band keys for one row, so later near-duplicates can find it cheaply.
+
+    Two indexes are written: title+summary, and the headline on its own. Returns the band keys
+    of both, flattened.
+    """
+    keys = []
+    for table, text in (("story_bands", hbsimilar.document_text(title, excerpt)),
+                        ("story_headline_bands", hbsimilar.headline_text(title))):
+        conn.execute(f"DELETE FROM {table} WHERE item_hash = ?", (item_hash_value,))
+        sketch = hbsimilar.signature(hbsimilar.shingles(text))
+        if not sketch:
+            continue
+        band_keys = hbsimilar.bands(sketch)
+        conn.executemany(
+            f"INSERT INTO {table} (item_hash, band, sig) VALUES (?, ?, ?)",
+            [(item_hash_value, band, key) for band, key in band_keys])
+        keys.extend(band_keys)
     return keys
+
+
+# Which evidence wins when two candidates match differently: a headline match is the stronger
+# claim to being one story, so it is preferred before the scores (which measure different
+# things) are compared at all.
+_EVIDENCE_RANK = {"headline": 2, "content": 1}
 
 
 def adopt_similar(conn, item_hash_value, title, excerpt="", threshold=None, limit=40):
     """Group a near-duplicate rewrite into an existing story.
 
-    Candidates come from the band index (locality-sensitive hashing), then each one is scored
-    with exact Jaccard over word shingles. Returns a dict with the score and sibling, or None.
+    Candidates come from the two band indexes (locality-sensitive hashing), so only rows that
+    already share text are scored. Each candidate is then judged by `hbsimilar.group_evidence`:
+    the headline rule first, title+summary Jaccard second. Returns a dict with the score, the
+    method and the sibling, or None when nothing is close enough to group.
+
+    The decision is recorded in `story_links` with the method that produced it, and the row is
+    detached again by `split_from_story`, so a wrong merge is explainable and reversible.
     """
     threshold = SIMILARITY_THRESHOLD if threshold is None else float(threshold)
     if threshold <= 0:
         return None
-    text = hbsimilar.document_text(title, excerpt)
-    words = hbsimilar.shingles(text)
-    if len(words) < 8:
+    head = hbsimilar.headline_words(title)
+    body = hbsimilar.shingles(hbsimilar.document_text(title, excerpt))
+    if len(head) < hbsimilar.MIN_HEADLINE_WORDS and \
+            len(body) < hbsimilar.MIN_CONTENT_SHINGLES:
         return None                       # too short to judge reliably
-    sketch = hbsimilar.signature(words)
     candidates = []
-    for band, key in hbsimilar.bands(sketch):
-        rows = conn.execute(
-            "SELECT item_hash FROM story_bands WHERE band = ? AND sig = ? LIMIT 5",
-            (band, key)).fetchall()
-        for row in rows:
-            if row[0] != item_hash_value and row[0] not in candidates:
-                candidates.append(row[0])
-        if len(candidates) >= limit:
-            break
+    for table, text in (("story_headline_bands", hbsimilar.headline_text(title)),
+                        ("story_bands", hbsimilar.document_text(title, excerpt))):
+        shingle_set = hbsimilar.shingles(text)
+        if not shingle_set:
+            continue
+        for band, key in hbsimilar.bands(hbsimilar.signature(shingle_set)):
+            rows = conn.execute(
+                f"SELECT item_hash FROM {table} WHERE band = ? AND sig = ? LIMIT 5",
+                (band, key)).fetchall()
+            for row in rows:
+                if row[0] != item_hash_value and row[0] not in candidates:
+                    candidates.append(row[0])
+            if len(candidates) >= limit:
+                break
     best = None
     for other in candidates[:limit]:
         sibling = conn.execute(
@@ -2440,23 +2475,27 @@ def adopt_similar(conn, item_hash_value, title, excerpt="", threshold=None, limi
             (other,)).fetchone()
         if sibling is None:
             continue
-        score = hbsimilar.jaccard(
-            words, hbsimilar.shingles(hbsimilar.document_text(sibling[0], sibling[1] or "")))
-        if score >= threshold and (best is None or score > best[0]):
-            best = (score, other, sibling[2])
+        evidence = hbsimilar.group_evidence(
+            title, excerpt, sibling[0] or "", sibling[1] or "", threshold)
+        if evidence is None:
+            continue
+        rank = _EVIDENCE_RANK[evidence["method"]]
+        if best is None or (rank, evidence["score"]) > (best[0], best[1]):
+            best = (rank, evidence["score"], evidence["method"], other, sibling[2])
     if best is None:
         return None
-    score, other, sibling_key = best
+    _, score, method, other, sibling_key = best
     target = sibling_key or f"row:{other}"
     conn.execute("UPDATE seen_items SET cluster_key = ? WHERE item_hash = ?",
                  (target, item_hash_value))
-    _record_story_link(conn, item_hash_value, other, "near_duplicate", score, "minhash")
-    return {"cluster_key": target, "score": score, "other": other}
+    _record_story_link(conn, item_hash_value, other, "near_duplicate", score, method)
+    return {"cluster_key": target, "score": score, "other": other, "method": method}
 
 
 def _backfill_story_bands(conn):
-    """Index existing rows for near-duplicate matching (their summaries were never stored)."""
+    """Rebuild both band indexes from what is stored for existing rows."""
     conn.execute("DELETE FROM story_bands")
+    conn.execute("DELETE FROM story_headline_bands")
     rows = conn.execute("SELECT item_hash, title, excerpt FROM seen_items").fetchall()
     for item_hash_value, title, excerpt in rows:
         index_story_bands(conn, item_hash_value, title, excerpt or "")
@@ -2478,6 +2517,7 @@ _MIGRATIONS = (
     (3, "feed health backfill", _backfill_feed_health),
     (4, "story band index", _backfill_story_bands),
     (5, "dossier export snapshots", _ensure_dossier_snapshots),
+    (12, "headline band index", _backfill_story_bands),
 )
 
 
@@ -2711,7 +2751,7 @@ def prune_old_items(conn, days=RETENTION_DAYS):
         "SELECT COUNT(*) FROM seen_items WHERE " + _transient_sql(), (cutoff,)).fetchone()[0]
     # Derived rows follow the same definition of removable, so a protected signal keeps its
     # story bands, links, overrides, alert history and assessment history.
-    for table in ("story_bands", "story_overrides", "sent_alerts"):
+    for table in ("story_bands", "story_headline_bands", "story_overrides", "sent_alerts"):
         conn.execute(
             f"DELETE FROM {table} WHERE item_hash IN "
             f"(SELECT item_hash FROM seen_items WHERE {removable})", (cutoff,))
@@ -5053,7 +5093,7 @@ def _scan_feed(conn, url, since, until, budget, cancel, log_callback, max_new=MA
         similar = adopt_similar(conn, row[0], item["title"], row[-1])
         if similar:
             log_callback(f"  [SIMILAR] grouped with {similar['other'][:12]} "
-                         f"({similar['score']:.2f})")
+                         f"({similar['method']} {similar['score']:.2f})")
         index_story_bands(conn, row[0], item["title"], row[-1])
         processed += 1
         stats["new"] += 1

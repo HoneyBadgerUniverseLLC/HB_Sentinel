@@ -341,6 +341,7 @@ screen shows is what the file holds.
 | `WATCHDOG_MAX_DEEP_READS` | `8` | Stage-2 budget per scan |
 | `WATCHDOG_MAX_TRIAGE` | `40` | Stage-1 budget per scan; the rest are scored offline |
 | `WATCHDOG_BRIEF_HOURS` | `24` | Look-back window for briefing inputs |
+| `WATCHDOG_SIMILARITY` | `0.7` | Story-grouping floor for the title+summary comparison; `0` disables the similarity pass |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SECURITY` | — | Mail transport (`starttls`/`ssl`/`none`) |
 | `NOTIFY_EMAIL_TO`, `NOTIFY_SMS_TO`, `SMS_GATEWAY_DOMAIN` | — | Comma-separated recipients; bare numbers use the carrier gateway |
 | `NOTIFY_WEBHOOK_URL`, `NOTIFY_WEBHOOK_FORMAT`, `NOTIFY_WEBHOOK_TOKEN` | — | Push endpoint; format `auto` infers the service from the URL |
@@ -1140,11 +1141,13 @@ actions(id INTEGER PK AUTOINCREMENT, title, detail, dossier_id, item_hash, statu
         priority, due_date, created_at, updated_at, completed_at)
 dossier_snapshots(id INTEGER PK AUTOINCREMENT, dossier_id, created_at, path, payload)
 story_bands(item_hash, band, sig, PK(item_hash, band))
+story_headline_bands(item_hash, band, sig, PK(item_hash, band))
 ```
 
 Indexes: `seen_items(flagged, seen_at DESC)`, `seen_items(cluster_key)`,
 `dossier_items(item_hash)`, `notes(dossier_id)`, `actions(status, priority)`,
 `story_bands(band, sig)` for the near-duplicate lookup,
+`story_headline_bands(band, sig)` for the headline lookup,
 `dossier_snapshots(dossier_id, id DESC)` for the latest export, and a unique index on
 `dossiers(name COLLATE NOCASE)`.
 
@@ -1156,7 +1159,7 @@ factory) and does three things in order:
 3. Ordered data steps in `_MIGRATIONS`, each guarded by `PRAGMA user_version`, then
    `user_version = SCHEMA_VERSION`.
 
-Step 3 is what makes a backfill possible at all. `SCHEMA_VERSION` is **11**:
+Step 3 is what makes a backfill possible at all. `SCHEMA_VERSION` is **12**:
 
 | Version | Step | What it does |
 | --- | --- | --- |
@@ -1171,6 +1174,7 @@ Step 3 is what makes a backfill possible at all. `SCHEMA_VERSION` is **11**:
 | 9 | — (schema only) | adds `acknowledgments` (what the user has reviewed) and `change_summaries` (stored change reports) |
 | 10 | — (schema only) | adds explicit preservation to signals |
 | 11 | — (schema only) | indexes note and action item references for retention |
+| 12 | `_backfill_story_bands` | rebuilds both band indexes, adding `story_headline_bands` so a rewritten summary cannot hide a republished headline |
 
 Table and column creation is separate from the versioned steps: `_create_schema` and
 `_ensure_columns` are idempotent and run when migration is required, and the version gates only work that
@@ -2119,10 +2123,14 @@ telecom category pairs** that ignore the active profile (report summary, group f
   production here.
 - **Google News resolution is best-effort.** When *both* the legacy decode and the
   `batchexecute` handshake fail, that item simply cannot be deep-read.
-- **Story grouping is exact, not fuzzy.** A syndicated copy with a different headline *and* a
-  different URL stays separate, and a recurring headline can merge unrelated items. Rows that
-  merge wrongly can be detached one at a time; there is no threshold to tune, which is the
-  trade that keeps merges explainable.
+- **Story grouping has one fuzzy rule, and it is narrow.** Two rows join on the same canonical
+  URL (`duplicate`), the same normalised headline (`syndicated`), a headline that is the other
+  with a qualifier added or dropped at either end (`near_duplicate`, method `headline`), or a
+  title+summary Jaccard at or above `WATCHDOG_SIMILARITY` (method `content`). A rewritten
+  headline *and* a rewritten summary with no qualifier relationship stays separate: recall is
+  bounded deliberately, because a wrong merge is worse than a missed one. Every merge records
+  its relation and method, and rows can be detached one at a time or restored with
+  `story undo`. `WATCHDOG_SIMILARITY=0` disables the whole pass.
 - **The workspace is desktop and CLI today.** Dossiers, actions and source health are fully
   available in the GUI and as `dossier`/`action`/`sources` commands; the web app and TUI read
   signals (including the story key) but do not yet edit dossiers or actions.

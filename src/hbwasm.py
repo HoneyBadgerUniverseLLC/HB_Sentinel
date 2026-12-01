@@ -265,36 +265,59 @@ def _group_exact(rows):
 
 
 def _group_similar(rows, threshold):
-    """Group rewritten wire copy by MinHash/LSH, then exact Jaccard."""
+    """Group rewritten wire copy by MinHash/LSH over headlines and content, then exact scoring.
+
+    The bands carry both kinds of candidate: rows that share a headline and rows that share
+    body text, so a rewritten summary cannot hide a republished headline. The decision itself
+    is `hbsimilar.group_evidence`, the same function the desktop uses.
+    """
     if threshold <= 0 or len(rows) < 2:
         return rows
     bands = {}
-    texts = {}
+    excerpts = {}
     for row in rows:
-        text = hbsimilar.document_text(row["title"], row.get("excerpt", ""))
-        shingles = hbsimilar.shingles(text)
-        if len(shingles) < 8:
-            continue
-        texts[row["cluster"]] = shingles
-        for band, key in hbsimilar.bands(hbsimilar.signature(shingles)):
-            bands.setdefault((band, key), []).append(row["cluster"])
+        excerpts[row["cluster"]] = (row["title"], row.get("excerpt", ""))
+        for text in (hbsimilar.headline_text(row["title"]),
+                     hbsimilar.document_text(row["title"], row.get("excerpt", ""))):
+            shingles = hbsimilar.shingles(text)
+            if not shingles:
+                continue
+            for band, key in hbsimilar.bands(hbsimilar.signature(shingles)):
+                members = bands.setdefault((band, key), [])
+                if row["cluster"] not in members:
+                    members.append(row["cluster"])
+    decisions = {}
     for members in bands.values():
-        unique = list(dict.fromkeys(members))
-        if len(unique) < 2:
+        if len(members) < 2:
             continue
-        anchor = unique[0]
-        for other in unique[1:]:
-            if anchor not in texts or other not in texts:
+        anchor = members[0]
+        for other in members[1:]:
+            left = excerpts.get(anchor)
+            right = excerpts.get(other)
+            if left is None or right is None:
                 continue
-            score = hbsimilar.jaccard(texts[anchor], texts[other])
-            if score < threshold:
+            evidence = hbsimilar.group_evidence(
+                left[0], left[1], right[0], right[1], threshold)
+            if evidence is None:
                 continue
-            for row in rows:
-                if row["cluster"] != other:
-                    continue
-                row["cluster"] = anchor
-                row["similarity"] = round(score, 3)
-                texts[anchor] = texts[anchor] | texts[other]
+            known = decisions.get(other)
+            if known is not None and known["evidence"]["score"] >= evidence["score"]:
+                continue
+            decisions[other] = {"anchor": anchor, "evidence": evidence}
+    for other, decision in decisions.items():
+        anchor = decision["anchor"]
+        # Follow the anchor if it was itself grouped, so a chain of rewrites ends in one story.
+        seen = {other}
+        while anchor in decisions and anchor not in seen:
+            seen.add(anchor)
+            anchor = decisions[anchor]["anchor"]
+        if anchor == other:
+            continue
+        for row in rows:
+            if row["cluster"] != other:
+                continue
+            row["cluster"] = anchor
+            row["similarity"] = round(decision["evidence"]["score"], 3)
     _recount(rows)
     return rows
 

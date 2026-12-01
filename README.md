@@ -129,12 +129,14 @@ were shown.
 
 **Stories, not duplicates.** A development can arrive as four rows: the same URL twice, a
 syndicated rewrite under another headline, and one near-duplicate. Those are grouped into one
-story and the *reason* is recorded — `duplicate`, `syndicated` or `near_duplicate` — because the
-same text appearing twice is not two outlets reporting it. Stories that merely share a company
-name are shown as related and deliberately not merged, and source counts are reported as delivery
-and publisher hosts with the independence verdict spelled out (`single_publisher`,
-`multiple_hosts`, `partial` or `unknown`). Every grouping can be corrected by hand and undone:
-`hbnscan.py story show|merge|split|undo`.
+story and the *reason* is recorded — `duplicate`, `syndicated` or `near_duplicate`, with the
+measure that decided it — because the same text appearing twice is not two outlets reporting it.
+A near-duplicate is either the same headline with a qualifier added or dropped, or a pair whose
+title and summary overlap above `WATCHDOG_SIMILARITY`; a substituted fact stays a separate
+story. Stories that merely share a company name are shown as related and deliberately not
+merged, and source counts are reported as delivery and publisher hosts with the independence
+verdict spelled out (`single_publisher`, `multiple_hosts`, `partial` or `unknown`). Every
+grouping can be corrected by hand and undone: `hbnscan.py story show|merge|split|undo`.
 
 **Records.** The engine stores one row per observed item, but it reasons in `hbrecords` terms:
 a *source* is not an *article*, an article is not a *story*, a *signal* is not an *assessment*,

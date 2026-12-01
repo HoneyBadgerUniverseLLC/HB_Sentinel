@@ -459,20 +459,35 @@ appearing, adjust `watchlist.txt` or the profile rather than dismissing repeated
 ### 5.6 One story, several feeds
 
 Syndicated copies are grouped as one **story**, so the same ruling covered by four publishers
-does not read as four events. Grouping is deliberately exact rather than fuzzy: two rows join
-when their canonical URLs match (tracking parameters, `www.`, the fragment and odd ports are
-ignored) or when their normalised headlines match (a trailing ` - Publisher` is stripped). When
-a new row joins, it adopts the story of its earliest sibling.
+does not read as four events. Three tests decide membership, and each one records which fired:
+
+- **Canonical URL.** The same article linked from two feeds (tracking parameters, `www.`, the
+  fragment and odd ports are ignored) is a `duplicate`.
+- **Normalised headline.** The same headline under another URL (a trailing ` - Publisher` is
+  stripped) is a `syndicated` copy.
+- **A qualifier on the headline, or shared text.** One headline being the other with a word or
+  two added or dropped at either end ("… deceptive billing" / "… deceptive billing practices")
+  is a `near_duplicate`; so is a pair whose title and summary overlap by at least
+  `WATCHDOG_SIMILARITY` (default 0.7), which catches an outlet that rewrote the headline but
+  carried the same copy. A substituted fact — a different state, amount or figure — is a
+  different headline and stays a separate story, as does anything shorter than five words.
+
+The near-duplicate test is deliberately conservative. A missed grouping leaves two rows you can
+merge by hand; a wrong one would present two events as one. When a new row joins, it adopts the
+story of its earliest sibling.
 
 The detail pane reports the group — "3 item(s) from 2 publisher(s)" — and
 **Right-click → Detach from story** pulls a wrongly merged row back out. Detaching only affects
-that row; the rest of the story is untouched. Stories affect presentation and reporting, never
-whether a signal is flagged.
+that row; the rest of the story is untouched, the previous story key is kept, and
+`hbnscan.py story undo` puts it back. Stories affect presentation and reporting, never whether a
+signal is flagged.
 
 `python3 hbnscan.py story show <key>` prints the whole story including a **timeline**: each
 report, every assessment change, when you reviewed it, and the notes, actions and dossier
 additions you attached — in chronological order, with publication and retrieval time kept
-separate.
+separate. It also prints **why** each row joined (`duplicate`, `syndicated`, `near_duplicate`,
+with the measure that decided it) and how many delivery and publisher hosts carried it, so
+several hosts are never mistaken for independent confirmation.
 
 ### 5.7 Old rows and reclassification
 

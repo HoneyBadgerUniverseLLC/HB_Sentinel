@@ -54,6 +54,99 @@ class SimilarityModuleTest(unittest.TestCase):
         self.assertEqual(hbsimilar.jaccard({"a", "b"}, {"a", "b"}), 1.0)
         self.assertEqual(hbsimilar.jaccard({"a"}, {"b"}), 0.0)
 
+    def test_containment_ignores_an_added_qualifier(self):
+        short = hbsimilar.headline_shingles("FTC sues Acme Fiber over deceptive billing")
+        longer = hbsimilar.headline_shingles(
+            "FTC sues Acme Fiber over deceptive billing practices")
+        self.assertEqual(hbsimilar.containment(short, longer), 1.0)
+        self.assertLess(hbsimilar.jaccard(short, longer), 1.0,
+                        "Jaccard is diluted by the extra words; containment is not")
+
+    def test_containment_edges(self):
+        self.assertEqual(hbsimilar.containment(set(), {"a"}), 0.0)
+        self.assertEqual(hbsimilar.containment({"a"}, {"a"}), 1.0)
+
+
+class HeadlineExtensionTest(unittest.TestCase):
+    """The exact headline rule: one headline plus a qualifier at either end."""
+
+    def test_qualifier_at_the_end_is_the_same_headline(self):
+        self.assertTrue(hbsimilar.headline_extension(
+            "FTC sues Acme Fiber over deceptive billing",
+            "FTC sues Acme Fiber over deceptive billing practices"))
+
+    def test_qualifier_at_the_start_is_the_same_headline(self):
+        self.assertTrue(hbsimilar.headline_extension(
+            "FTC sues Acme Fiber over deceptive billing",
+            "Breaking: FTC sues Acme Fiber over deceptive billing"))
+
+    def test_case_and_punctuation_do_not_matter(self):
+        self.assertTrue(hbsimilar.headline_extension(
+            "FTC sues Acme Fiber over deceptive billing",
+            "FTC SUES ACME FIBER OVER DECEPTIVE BILLING!"))
+
+    def test_substituted_fact_is_a_different_headline(self):
+        self.assertFalse(hbsimilar.headline_extension(
+            "Acme Fiber outage hits Ohio customers",
+            "Acme Fiber outage hits Indiana customers"))
+        self.assertFalse(hbsimilar.headline_extension(
+            "Regulator fines Acme Fiber twenty million dollars over billing",
+            "Regulator fines Acme Fiber thirty million dollars over billing"))
+
+    def test_inserted_word_is_a_different_headline(self):
+        self.assertFalse(hbsimilar.headline_extension(
+            "FTC sues Acme Fiber over deceptive billing",
+            "FTC sues Acme Fiber in court over deceptive billing"))
+
+    def test_a_short_stub_does_not_absorb_a_longer_headline(self):
+        self.assertFalse(hbsimilar.headline_extension(
+            "Acme Fiber raises", "Acme Fiber raises prices for business customers"))
+
+
+class GroupEvidenceTest(unittest.TestCase):
+    """The decision rule on its own, before any storage is involved."""
+
+    def test_appended_qualifier_with_a_rewritten_summary_groups(self):
+        # The QA case: same headline plus a qualifier, and two outlets write their own summary.
+        evidence = hbsimilar.group_evidence(
+            "FTC sues Acme Fiber over deceptive billing",
+            "The Federal Trade Commission filed suit against Acme Fiber.",
+            "FTC sues Acme Fiber over deceptive billing practices",
+            "Regulators accuse the provider of charging for unordered services.")
+        self.assertIsNotNone(evidence)
+        self.assertEqual(evidence["method"], "headline")
+        self.assertLess(evidence["body"] or 0.0, hbsimilar.DEFAULT_THRESHOLD,
+                        "the summary alone would not have grouped these")
+
+    def test_substituted_fact_does_not_group(self):
+        self.assertIsNone(hbsimilar.group_evidence(
+            "Acme Fiber outage hits Ohio customers",
+            "Service was restored after four hours, the carrier said.",
+            "Acme Fiber outage hits Indiana customers",
+            "Crews worked overnight after a damaged conduit cut service."))
+
+    def test_rewritten_headline_still_groups_on_shared_content(self):
+        evidence = hbsimilar.group_evidence(
+            "Acme must open its poles, regulator says", BODY,
+            "Regulator orders Acme Fiber to share poles", BODY)
+        self.assertIsNotNone(evidence)
+        self.assertEqual(evidence["method"], "content")
+
+    def test_a_headline_too_short_to_judge_is_not_matched(self):
+        self.assertIsNone(hbsimilar.group_evidence(
+            "Comet spotted", "", "Comet spotted", ""))
+
+    def test_zero_threshold_disables_grouping(self):
+        pair = ("FTC sues Acme Fiber over deceptive billing", "",
+                "FTC sues Acme Fiber over deceptive billing practices", "")
+        self.assertIsNone(hbsimilar.group_evidence(*pair, threshold=0))
+
+    def test_threshold_gates_the_content_comparison(self):
+        pair = ("Acme must open its poles, regulator says", BODY,
+                "Regulator orders Acme Fiber to share poles", BODY)
+        self.assertIsNotNone(hbsimilar.group_evidence(*pair))
+        self.assertIsNone(hbsimilar.group_evidence(*pair, threshold=1.01))
+
 
 class SimilarityIntegrationTest(unittest.TestCase):
     def setUp(self):
@@ -69,7 +162,7 @@ class SimilarityIntegrationTest(unittest.TestCase):
         self.conn = hbnscan.init_db()
         self.addCleanup(self.conn.close)
 
-    def scan(self, items):
+    def scan(self, items, feed_url="https://feed.test/rss"):
         def fetch(_url, _etag, _modified):
             return items, "e", "l"
 
@@ -78,9 +171,13 @@ class SimilarityIntegrationTest(unittest.TestCase):
         with mock.patch.object(hbnscan, "fetch_feed", side_effect=fetch), \
              mock.patch.object(hbnscan, "deepseek_configured", return_value=False), \
              mock.patch.object(hbnscan, "_is_trusted_source", return_value=False):
-            hbnscan._scan_feed(self.conn, "https://feed.test/rss", None, None, budget, None,
+            hbnscan._scan_feed(self.conn, feed_url, None, None, budget, None,
                                lines.append)
         return lines
+
+    def clusters(self):
+        return self.conn.execute(
+            "SELECT COUNT(DISTINCT cluster_key) FROM seen_items").fetchone()[0]
 
     def test_rewritten_wire_story_is_grouped(self):
         lines = self.scan([
@@ -93,6 +190,84 @@ class SimilarityIntegrationTest(unittest.TestCase):
             "SELECT DISTINCT cluster_key FROM seen_items")}
         self.assertEqual(len(keys), 1, "the rewrite should join the original story")
         self.assertTrue(any("[SIMILAR]" in line for line in lines), lines)
+
+    def test_republished_headline_on_another_host_joins_the_story(self):
+        # The QA case: two synthetic publishers carry the same wire story, one with a
+        # qualifier appended, and each writes its own summary. The summary comparison scores
+        # 0.14 on its own, so the headline has to be measured separately to group them.
+        self.scan([{"title": "FTC sues Acme Fiber over deceptive billing",
+                    "link": "https://alpha-news.test/ftc-acme",
+                    "description": "The Federal Trade Commission filed suit against Acme Fiber.",
+                    "published": ""}])
+        lines = self.scan([{"title": "FTC sues Acme Fiber over deceptive billing practices",
+                            "link": "https://beta-wire.test/story/9911",
+                            "description": "Regulators accuse the provider of charging for "
+                                           "unordered services.",
+                            "published": ""}], "https://beta-wire.test/feed")
+        self.assertEqual(self.clusters(), 1, "the republished headline is one story")
+        self.assertTrue(any("[SIMILAR]" in line for line in lines), lines)
+        link = self.conn.execute(
+            "SELECT relation, method, score FROM story_links").fetchone()
+        self.assertEqual(link["relation"], "near_duplicate")
+        self.assertEqual(link["method"], "headline", "the merge names its evidence")
+        self.assertEqual(link["score"], 1.0, "a qualifier-only difference is an exact match")
+
+    def test_grouped_story_reports_hosts_without_claiming_corroboration(self):
+        # Two publisher hosts is a fact about links; it is not two independent confirmations.
+        self.scan([{"title": "FTC sues Acme Fiber over deceptive billing",
+                    "link": "https://alpha-news.test/ftc-acme",
+                    "description": "The Federal Trade Commission filed suit against Acme Fiber.",
+                    "published": ""}])
+        self.scan([{"title": "FTC sues Acme Fiber over deceptive billing practices",
+                    "link": "https://beta-wire.test/story/9911",
+                    "description": "Regulators accuse the provider of charging for unordered "
+                                   "services.",
+                    "published": ""}], "https://beta-wire.test/feed")
+        key = self.conn.execute("SELECT cluster_key FROM seen_items LIMIT 1").fetchone()[0]
+        summary = hbnscan.cluster_summary(self.conn, key)
+        self.assertEqual(summary["count"], 2)
+        self.assertEqual(summary["independence"], "multiple_hosts")
+        self.assertIn("not the same as independent reporting",
+                      summary["independence_note"])
+        self.assertEqual(summary["publisher_hosts"],
+                         ["alpha-news.test", "beta-wire.test"])
+
+    def test_a_substituted_fact_stays_a_separate_event(self):
+        self.scan([{"title": "Acme Fiber outage hits Ohio customers",
+                    "link": "https://a.test/1",
+                    "description": "Service was restored after four hours, the carrier said.",
+                    "published": ""}])
+        self.scan([{"title": "Acme Fiber outage hits Indiana customers",
+                    "link": "https://b.test/2",
+                    "description": "Crews worked overnight after a damaged conduit cut "
+                                   "service.",
+                    "published": ""}], "https://b.test/feed")
+        self.assertEqual(self.clusters(), 2, "a different state is a different event")
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM story_links").fetchone()[0], 0,
+            "nothing is recorded as a relationship")
+
+    def test_a_near_duplicate_merge_can_be_split_and_undone(self):
+        self.scan([{"title": "FTC sues Acme Fiber over deceptive billing",
+                    "link": "https://alpha-news.test/ftc-acme",
+                    "description": "The Federal Trade Commission filed suit against Acme Fiber.",
+                    "published": ""}])
+        self.scan([{"title": "FTC sues Acme Fiber over deceptive billing practices",
+                    "link": "https://beta-wire.test/story/9911",
+                    "description": "Regulators accuse the provider of charging for unordered "
+                                   "services.",
+                    "published": ""}], "https://beta-wire.test/feed")
+        merged = self.conn.execute("SELECT cluster_key FROM seen_items LIMIT 1").fetchone()[0]
+        self.assertEqual(self.clusters(), 1)
+        row = self.conn.execute(
+            "SELECT item_hash FROM seen_items WHERE title LIKE '%practices'").fetchone()
+        new_key = hbnscan.split_from_story(self.conn, row["item_hash"], "QA detach check")
+        self.assertNotEqual(new_key, merged)
+        self.assertEqual(self.clusters(), 2, "detaching is a real separation")
+        self.assertEqual(len(hbnscan.story_overrides(self.conn)), 1,
+                         "the previous key is kept so the edit can be undone")
+        self.assertEqual(hbnscan.undo_story_change(self.conn, row["item_hash"]), 1)
+        self.assertEqual(self.clusters(), 1, "undo restores the original grouping")
 
     def test_unrelated_items_stay_separate(self):
         self.scan([
@@ -145,12 +320,17 @@ class SimilarityIntegrationTest(unittest.TestCase):
                     "link": "https://a.test/1", "description": BODY, "published": ""}])
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(*) FROM story_bands").fetchone()[0], hbsimilar.BAND_COUNT)
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM story_headline_bands").fetchone()[0], hbsimilar.BAND_COUNT,
+            "the headline is indexed on its own so a rewritten summary cannot hide it")
         # An unflagged, old row is pruned together with its bands.
         self.conn.execute(
             "UPDATE seen_items SET flagged = 0, seen_at = '2000-01-01T00:00:00'")
         self.conn.commit()
         hbnscan.prune_old_items(self.conn, days=1)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM story_bands").fetchone()[0], 0)
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM story_headline_bands").fetchone()[0], 0)
 
     def test_existing_rows_are_indexed_by_migration(self):
         self.conn.execute(
@@ -163,6 +343,22 @@ class SimilarityIntegrationTest(unittest.TestCase):
         hbnscan._backfill_story_bands(self.conn)
         self.assertEqual(self.conn.execute(
             "SELECT COUNT(*) FROM story_bands").fetchone()[0], hbsimilar.BAND_COUNT)
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM story_headline_bands").fetchone()[0],
+            hbsimilar.BAND_COUNT)
+
+    def test_a_version_eleven_database_gains_the_headline_index(self):
+        # The upgrade is a data step, not just a table: rows already stored need their
+        # headline bands written before the new rule can find them.
+        self.scan([{"title": "Acme must open its poles, regulator says",
+                    "link": "https://a.test/1", "description": BODY, "published": ""}])
+        self.conn.execute("DROP TABLE story_headline_bands")
+        self.conn.execute("PRAGMA user_version = 11")
+        self.conn.commit()
+        self.assertEqual(hbnscan.migrate(self.conn), hbnscan.SCHEMA_VERSION)
+        self.assertEqual(self.conn.execute(
+            "SELECT COUNT(*) FROM story_headline_bands").fetchone()[0], hbsimilar.BAND_COUNT,
+            "the stored row is indexed for the headline rule during the upgrade")
 
 
 if __name__ == "__main__":
