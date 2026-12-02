@@ -59,7 +59,7 @@ WASM_MODULES = ("hbwasm.py", "hbnscan.py", "hbnet.py", "hbrecords.py", "hbtheme.
 BROWSER_ONLY = ("hbwasm.py",)
 DOC_FILES = {path.name: path.name for path in sorted((ROOT / "docs").glob("*.md"))}
 
-MAINTAINER = "James HoneyBadger <james-honeybadger@users.noreply.github.com>"
+MAINTAINER = "James HoneyBadger <james@amiga-fan.net>"
 HOMEPAGE = "https://github.com/James-HoneyBadger/HB_Sentinel"
 SUMMARY = "Local-first news and regulatory signal monitor with dossiers and actions"
 DESCRIPTION = """\
