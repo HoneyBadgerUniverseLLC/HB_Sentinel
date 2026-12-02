@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=HB Briefing
+Name=HB Sentinel
 GenericName=Signal Monitor
 Comment=Local-first news and regulatory signal monitor with dossiers
 Exec=hb-briefing
@@ -11,5 +11,5 @@ Terminal=false
 Categories=Office;News;Utility;
 Keywords=news;rss;monitor;compliance;dossier;briefing;
 StartupNotify=true
-StartupWMClass=HB Briefing
+StartupWMClass=HB Sentinel
 X-GNOME-UsesNotifications=true

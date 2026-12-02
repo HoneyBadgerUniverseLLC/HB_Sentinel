@@ -1,4 +1,4 @@
-"""HB Briefing in a browser tab: the same engine, compiled to WebAssembly by Pyodide.
+"""HB Sentinel in a browser tab: the same engine, compiled to WebAssembly by Pyodide.
 
 Nothing here is a reimplementation. `analyse()` calls the engine's own
 `heuristic_verdict()`, `story_keys()` and `hbsimilar` pass, so a verdict produced in the browser
@@ -406,7 +406,7 @@ def to_markdown(result):
     rows = result["rows"]
     summary = result["summary"]
     lines = [
-        "# HB Briefing (browser session)",
+        "# HB Sentinel (browser session)",
         "",
         f"_{result['generated'].replace('T', ' ')} · {summary['items']} item(s) · "
         f"{summary['stories']} story(ies) · {summary['flagged']} flagged_",

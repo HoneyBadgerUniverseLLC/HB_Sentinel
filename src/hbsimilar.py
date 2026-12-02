@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - near-duplicate story detection
+HB Sentinel - near-duplicate story detection
 
 Cross-feed dedupe used to rely on identical canonical URLs or identical normalised headlines,
 which misses the common case: the same wire story republished under a rewritten headline.

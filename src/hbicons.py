@@ -1,4 +1,4 @@
-"""HB Briefing icon: one geometric mark, rendered without any image library.
+"""HB Sentinel icon: one geometric mark, rendered without any image library.
 
 The same three-bar silhouette is drawn here as a PNG (rasterised from signed distance fields,
 so the edges are smooth at every size), as an ICO for Windows shortcuts, and as SVG for Linux
@@ -147,7 +147,7 @@ def svg_text():
         f'stroke-linecap="round" stroke="#{colour[0]:02x}{colour[1]:02x}{colour[2]:02x}"/>'
         for x, top, radius, colour in _BARS)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" '
-            f'width="256" height="256" role="img" aria-label="HB Briefing">\n'
+            f'width="256" height="256" role="img" aria-label="HB Sentinel">\n'
             f'  <rect width="1" height="1" rx="{_CORNER}" ry="{_CORNER}" '
             f'fill="#{BACKGROUND[0]:02x}{BACKGROUND[1]:02x}{BACKGROUND[2]:02x}"/>'
             f'{bars}\n</svg>\n')
@@ -171,7 +171,7 @@ def write_icons(directory, sizes=PNG_SIZES, prefix="icon"):
 def main(argv=None):
     import argparse
 
-    parser = argparse.ArgumentParser(description="Render the HB Briefing icon set.")
+    parser = argparse.ArgumentParser(description="Render the HB Sentinel icon set.")
     parser.add_argument("directory", nargs="?", default="icons")
     parser.add_argument("--sizes", default=",".join(str(size) for size in PNG_SIZES))
     parser.add_argument("--prefix", default="icon")

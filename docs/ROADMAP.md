@@ -1,8 +1,8 @@
-# HB Briefing — Development Roadmap
+# HB Sentinel — Development Roadmap
 
 **Independent software for independent minds.**
 
-HB Briefing is a local-first personal intelligence and research workstation. This roadmap is the
+HB Sentinel is a local-first personal intelligence and research workstation. This roadmap is the
 practical, single-developer plan for evolving it from a feed scanner into a dependable instrument
 for evidence-based research and longitudinal analysis. It follows the Honey Badger operating
 standards and the Honey Badger Universe Contemporary Classic design standard.

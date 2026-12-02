@@ -1,4 +1,4 @@
-# Installing HB Briefing
+# Installing HB Sentinel
 
 One program, seven ways to land it on a machine. The interfaces are identical whatever route
 you take: the desktop window, the terminal UI and the browser app all read the same SQLite file
@@ -14,21 +14,21 @@ in your own user account.
 | macOS 10.15+ | `.dmg` | drag to Applications |
 | iPadOS, ChromeOS, Android | web app | open the URL, *Add to Home Screen* |
 | Anything with Python 3.8+ | source | `./start.sh` or `pip install -r requirements.txt` |
-| Nothing at all (no install, any device) | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Briefing/), or serve `dist/hb-briefing-1.1.0-wasm/` |
+| Nothing at all (no install, any device) | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Sentinel/), or serve `dist/hb-briefing-1.1.0-wasm/` |
 | A server, NAS or homelab | Docker | `docker compose up -d` |
 
 Every package keeps two things apart:
 
 - **Program files** live read-only in `/usr/lib/hb-briefing` (Linux), `%LOCALAPPDATA%\Programs`
-  (Windows) or `HB Briefing.app` (macOS). Upgrading or uninstalling them cannot damage data.
+  (Windows) or `HB Sentinel.app` (macOS). Upgrading or uninstalling them cannot damage data.
 - **Your state** lives in a per-user directory — the database, `feeds.txt`, `watchlist.txt`,
   `topics.txt`, `profiles/`, `settings.json` and `.env`:
 
 | Platform | State directory |
 | --- | --- |
 | Linux | `${XDG_DATA_HOME:-~/.local/share}/hb-briefing` |
-| Windows | `%LOCALAPPDATA%\HB Briefing` |
-| macOS | `~/Library/Application Support/HB Briefing` |
+| Windows | `%LOCALAPPDATA%\HB Sentinel` |
+| macOS | `~/Library/Application Support/HB Sentinel` |
 | Source checkout | the repository itself (nothing moves) |
 
 Override it anywhere with `HB_BRIEFING_HOME=/path/to/state`. That variable is what makes a
@@ -97,12 +97,12 @@ reading.
 ### Autostart after login
 
 Packages install a desktop entry but nothing that runs at login, because the scan interval is
-already handled by the app. To have HB Briefing start itself, add a user unit:
+already handled by the app. To have HB Sentinel start itself, add a user unit:
 
 ```ini
 # ~/.config/systemd/user/hb-briefing.service
 [Unit]
-Description=HB Briefing scanner
+Description=HB Sentinel scanner
 
 [Service]
 ExecStart=/usr/bin/hb-briefing-cli --daemon
@@ -125,7 +125,7 @@ Run `hb-briefing-1.1.0-windows-setup.exe`. It installs per user into
 `%LOCALAPPDATA%\Programs\HBBriefing`, so no administrator password is needed, and it adds Start
 menu entries for the desktop app, the command line and the web app.
 
-The installer leaves `%LOCALAPPDATA%\HB Briefing` alone on uninstall: your database, feeds and
+The installer leaves `%LOCALAPPDATA%\HB Sentinel` alone on uninstall: your database, feeds and
 `.env` survive an upgrade or a reinstall.
 
 Prefer no installer? Use `hb-briefing-1.1.0-windows-portable.zip`: unzip anywhere and run
@@ -139,7 +139,7 @@ anyway*. Signing certificates are the only thing missing, not code review.
 
 ## macOS 10.15 and newer
 
-Open the `.dmg`, drag **HB Briefing** to *Applications*, then launch it. The bundle is ad-hoc
+Open the `.dmg`, drag **HB Sentinel** to *Applications*, then launch it. The bundle is ad-hoc
 signed, which is enough for Apple Silicon but not notarised, so the first launch needs
 *System Settings → Privacy & Security → Open Anyway* (or `xattr -dr com.apple.quarantine
 /Applications/HB\ Briefing.app`).
@@ -181,7 +181,7 @@ as a real app.
 3. Install it:
    - **iPadOS / iOS**: *Share* → *Add to Home Screen*. It opens full screen with its own icon,
      title and status bar.
-   - **ChromeOS**: the install icon in the omnibox, or *⋮* → *Install HB Briefing*. It appears
+   - **ChromeOS**: the install icon in the omnibox, or *⋮* → *Install HB Sentinel*. It appears
      in the shelf and in the launcher like a native app. ChromeOS can also run the `.deb` in
      the Linux (Crostini) container if you prefer the desktop app.
    - **Android**: *⋮* → *Install app*.
@@ -205,7 +205,7 @@ For the machine that is always on — a NAS, a mini PC, a VPS — where the usef
 browser on another device:
 
 ```bash
-git clone https://github.com/James-HoneyBadger/HB_Briefing
+git clone https://github.com/James-HoneyBadger/HB_Sentinel
 cd HB_Briefing
 docker compose up -d
 # open http://127.0.0.1:8765/
@@ -262,7 +262,7 @@ A single page that runs the engine itself, compiled to WebAssembly by
 Python, or a tablet that already has a browser but no way to install anything.
 
 The same page is published on GitHub Pages, so there is nothing to build:
-**https://james-honeybadger.github.io/HB_Briefing/**
+**https://james-honeybadger.github.io/HB_Sentinel/**
 
 To run it yourself:
 
@@ -294,7 +294,7 @@ request the page makes. After that it works offline for files and pasted text.
 ## Source
 
 ```bash
-git clone https://github.com/James-HoneyBadger/HB_Briefing
+git clone https://github.com/James-HoneyBadger/HB_Sentinel
 cd HB_Briefing
 ./start.sh
 ```

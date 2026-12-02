@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - Standalone Desktop GUI
+HB Sentinel - Standalone Desktop GUI
 
 Tkinter front end over hbnscan.py: it never reimplements engine logic, only calls it. Scans run
 in a worker thread and marshal back through a queue, so the interface stays responsive.
@@ -97,7 +97,7 @@ class NewsScanApp(tk.Tk):
         apply_theme(self.settings["theme"])
         self._apply_font_scale()
 
-        self.title(f"HB Briefing v{hbnscan.VERSION}")
+        self.title(f"HB Sentinel v{hbnscan.VERSION}")
         self.minsize(880, 560)
         self.configure(bg=BG_MAIN)
 
@@ -134,7 +134,7 @@ class NewsScanApp(tk.Tk):
             self._mark_first_run_done()
             return
         window = tk.Toplevel(self)
-        window.title("Welcome to HB Briefing")
+        window.title("Welcome to HB Sentinel")
         window.configure(bg=BG_PANEL)
         window.resizable(False, False)
         window.transient(self)
@@ -753,7 +753,7 @@ class NewsScanApp(tk.Tk):
                 return
 
         win = tk.Toplevel(self)
-        win.title("HB Briefing - Dossier")
+        win.title("HB Sentinel - Dossier")
         win.geometry("560x430")
         win.configure(bg=BG_PANEL)
         win.transient(self)
@@ -965,7 +965,7 @@ class NewsScanApp(tk.Tk):
             dossier_rows = []
 
         win = tk.Toplevel(self)
-        win.title("HB Briefing - Action")
+        win.title("HB Sentinel - Action")
         win.geometry("560x430")
         win.configure(bg=BG_PANEL)
         win.transient(self)
@@ -1612,7 +1612,7 @@ class NewsScanApp(tk.Tk):
     def open_topics_editor(self):
         """Edit topics.txt: the standing subjects the monitor watches for."""
         win = tk.Toplevel(self)
-        win.title("HB Briefing - Standing Topics")
+        win.title("HB Sentinel - Standing Topics")
         win.geometry("760x620")
         win.configure(bg=BG_PANEL)
         win.transient(self)
@@ -1661,7 +1661,7 @@ class NewsScanApp(tk.Tk):
             """Append the shipped topic library, skipping anything already present."""
             example = hbnscan.ASSET_DIR / "topics.txt.example"
             if not example.exists():
-                messagebox.showwarning("HB Briefing", "topics.txt.example is not installed.",
+                messagebox.showwarning("HB Sentinel", "topics.txt.example is not installed.",
                                        parent=win)
                 return
             existing = {ln.strip().lstrip("#").strip().lower()
@@ -1719,7 +1719,7 @@ class NewsScanApp(tk.Tk):
     def open_settings(self):
         """One dialog assembled from one method per section."""
         win = tk.Toplevel(self)
-        win.title("HB Briefing - Settings")
+        win.title("HB Sentinel - Settings")
         win.geometry("600x900")
         win.configure(bg=BG_PANEL)
         win.transient(self)
@@ -2252,7 +2252,7 @@ def main(argv=None):
     if instance_lock is None:
         _root = tk.Tk()
         _root.withdraw()
-        messagebox.showwarning("HB Briefing", "HB Briefing is already running.")
+        messagebox.showwarning("HB Sentinel", "HB Sentinel is already running.")
         _root.destroy()
         return 0
     app = NewsScanApp()

@@ -75,7 +75,7 @@ jobs:
           curl -fsS -H "X-HB-Token: ci-smoke-token" \
             http://127.0.0.1:8765/api/state -o /tmp/state.json
           test -s /tmp/state.json
-          grep -q '"product": "HB Briefing' /tmp/state.json
+          grep -q '"product": "HB Sentinel' /tmp/state.json
           grep -q '"mode": "offline"' /tmp/state.json
           # An unauthenticated read must be refused, or the boundary is not doing anything.
           code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/state)
@@ -93,7 +93,7 @@ jobs:
           docker exec hb-smoke test -s /data/watchdog_state.db
       - name: Entrypoint modes
         run: |
-          docker run --rm hb-briefing:test help | grep -q "HB Briefing container"
+          docker run --rm hb-briefing:test help | grep -q "HB Sentinel container"
           docker run --rm hb-briefing:test nonsense || test $? -eq 2
           docker run --rm hb-briefing:test shell -c true
       - name: Logs on failure

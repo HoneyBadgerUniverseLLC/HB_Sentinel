@@ -8,9 +8,9 @@
 #ifndef SourceDir
   #error SourceDir must be supplied by packaging/build.py
 #endif
-#define MyAppName "HB Briefing"
+#define MyAppName "HB Sentinel"
 #define MyAppPublisher "James HoneyBadger"
-#define MyAppURL "https://github.com/James-HoneyBadger/HB_Briefing"
+#define MyAppURL "https://github.com/James-HoneyBadger/HB_Sentinel"
 #define MyAppExeName "hb-briefing.exe"
 
 [Setup]
@@ -58,7 +58,7 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-; Keep the user's data directory out of Program Files: it is %LOCALAPPDATA%\HB Briefing.
+; Keep the user's data directory out of Program Files: it is %LOCALAPPDATA%\HB Sentinel.
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]

@@ -1,4 +1,4 @@
-# HB Briefing — Security Review
+# HB Sentinel — Security Review
 
 A targeted security review of the repository (reviewed at commit `9e2d334`, working tree on
 `main`). Scope was the areas named in the modernization directive: untrusted RSS/Atom and XML,

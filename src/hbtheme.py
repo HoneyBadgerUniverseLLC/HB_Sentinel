@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - design tokens
+HB Sentinel - design tokens
 
 One palette table, shared by the desktop GUI and the web app, so a colour is defined once
 and the two front ends cannot drift apart. The terminal interface uses the reader's own

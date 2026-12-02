@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build installable HB Briefing packages for every desktop platform.
+"""Build installable HB Sentinel packages for every desktop platform.
 
     python3 packaging/build.py deb          # Debian/Ubuntu/Mint/Pop!_OS and derivatives
     python3 packaging/build.py rpm          # Fedora/RHEL/openSUSE (needs rpmbuild)
@@ -60,10 +60,10 @@ BROWSER_ONLY = ("hbwasm.py",)
 DOC_FILES = {path.name: path.name for path in sorted((ROOT / "docs").glob("*.md"))}
 
 MAINTAINER = "James HoneyBadger <james-honeybadger@users.noreply.github.com>"
-HOMEPAGE = "https://github.com/James-HoneyBadger/HB_Briefing"
+HOMEPAGE = "https://github.com/James-HoneyBadger/HB_Sentinel"
 SUMMARY = "Local-first news and regulatory signal monitor with dossiers and actions"
 DESCRIPTION = """\
-HB Briefing monitors RSS and Atom feeds, grades every new item against your own profile,
+HB Sentinel monitors RSS and Atom feeds, grades every new item against your own profile,
 verifies the flagged ones against the linked article, and keeps dossiers, actions and source
 health in a local SQLite file. It works offline with a deterministic heuristic and can call an
 OpenAI-compatible model when a key is configured. The desktop app, the terminal interface and
@@ -157,13 +157,13 @@ def launcher(kind, install_dir):
     guard = ""
     if kind in ("gui", "tui"):
         guard = (f'command -v {interpreter} >/dev/null 2>&1 || '
-                 f'{{ echo "HB Briefing needs {interpreter} on PATH." >&2; exit 1; }}\n')
+                 f'{{ echo "HB Sentinel needs {interpreter} on PATH." >&2; exit 1; }}\n')
     if kind == "gui":
         guard += (f'{interpreter} -c "import tkinter" 2>/dev/null || {{ '
-                  'echo "HB Briefing needs tkinter: install python3-tk (Debian/Ubuntu), '
+                  'echo "HB Sentinel needs tkinter: install python3-tk (Debian/Ubuntu), '
                   'python3-tkinter (Fedora) or tk (Arch)." >&2; exit 1; }\n')
     return (f'#!/bin/sh\n'
-            f'# HB Briefing launcher. User state lives in HB_BRIEFING_HOME, never in '
+            f'# HB Sentinel launcher. User state lives in HB_BRIEFING_HOME, never in '
             f'{install_dir}.\n'
             f'set -e\n'
             f'{guard}'
@@ -311,7 +311,7 @@ def build_deb(pure=False):
         if source.is_file():
             shutil.copy2(source, doc / name)
     (doc / "copyright").write_text(
-        f"HB Briefing {VERSION}\n{SUMMARY}\n\n{HOMEPAGE}\n\nMIT licensed.\n",
+        f"HB Sentinel {VERSION}\n{SUMMARY}\n\n{HOMEPAGE}\n\nMIT licensed.\n",
         encoding="utf-8")
 
     size_kib = sum(path.stat().st_size for path in (data / "usr").rglob("*")
@@ -594,7 +594,7 @@ def build_pwa():
 
 
 PWA_NOTE = """\
-# HB Briefing web app: iPadOS, ChromeOS, Android
+# HB Sentinel web app: iPadOS, ChromeOS, Android
 
 The web app is the same program as the desktop build; it serves its own manifest, service
 worker and icons, so it installs to a home screen or shelf and keeps reading offline.
@@ -679,7 +679,7 @@ def build_all():
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="packaging/build.py",
-        description="Build installable HB Briefing packages.")
+        description="Build installable HB Sentinel packages.")
     parser.add_argument("target", nargs="?", default="all", choices=sorted(targets()) + ["all"])
     parser.add_argument("--list", action="store_true", help="list the targets and exit")
     parser.add_argument("--pure", action="store_true",

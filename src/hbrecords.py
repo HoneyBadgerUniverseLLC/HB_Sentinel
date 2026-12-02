@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - canonical intelligence records
+HB Sentinel - canonical intelligence records
 
 The engine has always stored one row per feed item, with the verdict columns bolted onto it.
 That is a workable *storage* shape, but it conflates things that behave differently: a

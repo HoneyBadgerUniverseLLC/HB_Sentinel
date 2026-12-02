@@ -1,0 +1,13 @@
+# Sentinel — independent functional QA findings (2026-12-01)
+Baseline: current local working tree, 447/447 unittest tests passed in 35.97 s on macOS. Synthetic inputs; not live news. Preserve all existing changes, data compatibility and local-first behavior.
+
+## Work packages
+1. Story grouping: two headlines "FTC sues Acme Fiber over deceptive billing" and "... deceptive billing practices" on different synthetic publisher hosts remained separate. Inspect grouping thresholds and available text; improve recall without merging distinct events, preserve reversibility, distinguish multiple hosts from independent corroboration. Test positive and negative pairs.
+2. Cyber severity: "Critical vulnerability exploited in enterprise routers" scored medium; explicit credible active-exploitation cues should raise urgency, while theoretical flaws and patch-only notices must not automatically receive the same priority. Explain the rule and avoid claiming factual verification.
+3. AI/silicon: "Researchers publish benchmark for large language models" was unflagged and "Chipmaker announces new AI accelerator" low/other. Improve research and hardware relevance in the appropriate profile without broad generic keyword noise; test unrelated headlines and configurable priorities.
+4. Source health: daily briefing labelled never-scanned feeds as sources that could not be read. Distinguish never attempted, successful, stale, failed, and unknown; verify across CLI, GUI, web, TUI and exports where relevant.
+5. End-to-end research: exercise RSS/Atom ingest, deterministic briefing, dossier, note, action, export MD/HTML/JSON, Continuum package hashes and isolated import using a temporary archive if available. Verify provenance and honest evidence gaps. Do not touch live archives or credentials.
+6. Slackware primary development; Ubuntu distribution-specific testing only: fresh virtual environment, dependency installation, CLI, GUI/Tk, web loopback, TUI, packaging and cross-platform compatibility. Test live public feeds separately from deterministic CI; optional model integration only if explicitly configured for testing, never require API spend. Use synthetic fixtures for automated tests.
+7. Automate repeatable verification per HBAS; preserve maintainer release authorization. Run full unittest discovery, lint, relevant packaging and smoke tests. Report exact passes/fails/skips and remaining limitations. Commit focused verified changes; do not tag or publish.
+
+Existing prompts 00–05 remain available; reconcile them against actual code rather than blindly repeating completed work. Do not pause for intermediate user testing; deliver an acceptance candidate with evidence.

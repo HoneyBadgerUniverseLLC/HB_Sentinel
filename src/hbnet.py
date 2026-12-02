@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - network trust boundary
+HB Sentinel - network trust boundary
 
 Every outbound request the application makes goes through this module. Keeping the checks in
 one place means the answer to "what can this program reach, and who decided that" is a small

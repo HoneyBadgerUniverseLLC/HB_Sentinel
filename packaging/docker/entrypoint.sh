@@ -9,7 +9,7 @@ PYTHON="${HB_PYTHON:-python3}"
 
 usage() {
     cat <<'USAGE'
-HB Briefing container
+HB Sentinel container
 
   web                 serve the browser app on $PORT (default 8765)  [default]
   daemon              scan on the interval configured in settings

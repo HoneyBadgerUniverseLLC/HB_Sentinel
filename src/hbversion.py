@@ -5,4 +5,4 @@ Kept free of imports so the packaging scripts can read it without importing the 
 """
 
 VERSION = "1.1.0"
-APP_NAME = "HB Briefing"
+APP_NAME = "HB Sentinel"

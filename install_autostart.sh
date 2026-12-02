@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HB Briefing v1.0.0 - Linux Desktop & Autostart Installer
+# HB Sentinel v1.0.0 - Linux Desktop & Autostart Installer
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,7 +30,7 @@ cat > "$APPS_DIR/$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=HB Briefing
+Name=HB Sentinel
 Comment=Autonomous RSS & DeepSeek AI Intelligence Monitor
 Exec="${PYTHON_BIN}" "${PROJECT_DIR}/hbnscan_gui.py"
 TryExec=$PYTHON_BIN

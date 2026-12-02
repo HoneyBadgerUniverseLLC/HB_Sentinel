@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - the Daily Briefing Centre
+HB Sentinel - the Daily Briefing Centre
 
 The answer to "what needs my attention today", assembled deterministically from what is already
 stored: signals and their explanation axes, the change summary against the last acknowledgment,

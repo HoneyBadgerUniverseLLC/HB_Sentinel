@@ -1,6 +1,6 @@
-# HB Briefing — Web App and Terminal UI
+# HB Sentinel — Web App and Terminal UI
 
-HB Briefing ships four front ends over one engine and one database. They are interchangeable:
+HB Sentinel ships four front ends over one engine and one database. They are interchangeable:
 start a scan from any of them and the others see the result on their next refresh.
 
 | Front end | Start it with | Best for |

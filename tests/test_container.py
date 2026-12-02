@@ -63,7 +63,7 @@ class EntrypointTest(unittest.TestCase):
         result = self.run_entrypoint("cli", "--export", str(target), timeout=180)
         self.assertEqual(result.returncode, 0, result.stderr[-800:])
         self.assertTrue(target.is_file())
-        self.assertIn("HB Briefing", target.read_text(encoding="utf-8"))
+        self.assertIn("HB Sentinel", target.read_text(encoding="utf-8"))
 
     def test_a_workspace_command_reaches_the_workspace(self):
         result = self.run_entrypoint("dossier", "list", timeout=180)

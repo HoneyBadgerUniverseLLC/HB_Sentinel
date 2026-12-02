@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - research workspace
+HB Sentinel - research workspace
 
 Dossiers, notes, actions, cited reports and source health, layered on the engine's database.
 

@@ -1,6 +1,6 @@
 # HB Continuum interchange
 
-HB Briefing acquires, classifies and monitors; HB Continuum preserves, indexes and retrieves.
+HB Sentinel acquires, classifies and monitors; HB Continuum preserves, indexes and retrieves.
 They stay independently useful, and this document is the contract between them. Nothing in HB
 Briefing opens Continuum's private database, and nothing here requires Continuum to be running.
 
@@ -12,7 +12,7 @@ object — the portable research package — built entirely from Briefing's own 
 ```json
 {
   "schema_version": 1,
-  "origin": {"application": "HB Briefing", "version": "1.1.0"},
+  "origin": {"application": "HB Sentinel", "version": "1.1.0"},
   "generated_at": "2026-11-28T15:00:00",
   "dossier": {
     "id": 1, "name": "Acme fiber", "summary": "Are they building?",

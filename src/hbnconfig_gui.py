@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - configuration window
+HB Sentinel - configuration window
 
 One place to change every scan input without opening a text file: sources, standing topics,
 pinned targets, the relevance criteria of a profile, the model budgets, and the notification
@@ -61,7 +61,7 @@ class ConfigurationWindow(tk.Toplevel):
         import hbnscan_gui                                   # palette, read live
         self.p = hbnscan_gui
         self.app = app
-        self.title("HB Briefing - Configuration")
+        self.title("HB Sentinel - Configuration")
         self.geometry("1020x720")
         self.minsize(860, 560)
         self.configure(bg=self.p.BG_MAIN)

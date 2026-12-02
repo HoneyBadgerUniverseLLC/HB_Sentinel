@@ -162,7 +162,7 @@ class OutputTest(unittest.TestCase):
 
     def test_markdown_is_a_readable_digest(self):
         text = hbwasm.to_markdown(self.result)
-        self.assertIn("# HB Briefing (browser session)", text)
+        self.assertIn("# HB Sentinel (browser session)", text)
         self.assertIn("## Signals", text)
         self.assertIn("FTC sues Acme Fiber over hidden router fees", text)
         self.assertIn("Grouped with 1 rewrite", text)

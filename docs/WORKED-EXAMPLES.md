@@ -1,4 +1,4 @@
-# HB Briefing — Worked examples
+# HB Sentinel — Worked examples
 
 Each example is a realistic session, run with the commands as they exist today. Commands are
 shown from the repository root; the desktop, web and terminal interfaces can do the same things,

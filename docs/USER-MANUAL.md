@@ -1,6 +1,6 @@
-# HB Briefing — User Manual
+# HB Sentinel — User Manual
 
-HB Briefing is an open-source toolkit for assessing RSS and Atom feeds. It watches the feeds
+HB Sentinel is an open-source toolkit for assessing RSS and Atom feeds. It watches the feeds
 you point it at, decides which items are worth your attention, explains why, ranks the result,
 and delivers it to your screen, your report, your inbox and your phone.
 
@@ -38,7 +38,7 @@ concepts, the interface, every setting, and how to keep the signal-to-noise rati
 
 A handful of terms cover the whole system.
 
-**Feed.** An RSS or Atom URL. HB Briefing polls each feed on every scan, asking for changes
+**Feed.** An RSS or Atom URL. HB Sentinel polls each feed on every scan, asking for changes
 only (HTTP `ETag` / `Last-Modified`).
 
 **Item.** One entry from a feed: headline, summary, link, publication date. Items are hashed
@@ -139,7 +139,7 @@ and secrets.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ HB BRIEFING     v1.1.0 | HB Briefing | weighted triage, deep reads …      │
+│ HB BRIEFING     v1.1.0 | HB Sentinel | weighted triage, deep reads …      │
 │                                        ● IDLE | READY                    │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ ▶ Run Scan Now │ ✎ Edit Feeds │ 🎯 Topics │ ⚙ Settings │ ⤓ Export │ 📄 Report │
@@ -699,7 +699,7 @@ server, a spare desktop, or a systemd user unit:
 
 ```ini
 [Unit]
-Description=HB Briefing monitor
+Description=HB Sentinel monitor
 [Service]
 Type=simple
 WorkingDirectory=/home/you/hb-news-scan
@@ -1171,7 +1171,7 @@ use with 15 feeds the database stabilises in the low tens of megabytes.
 ### 15.3 Backup
 
 Use Settings → Data → Back up database or `sqlite3 watchdog_state.db ".backup b.db"`
-to capture committed data, including WAL transactions. To restore, stop every HB Briefing
+to capture committed data, including WAL transactions. To restore, stop every HB Sentinel
 interface, scheduled scan and container using that database. Verify the backup with
 `sqlite3 b.db "PRAGMA integrity_check;"` (expect `ok`). Move the existing database and any
 matching `-wal` and `-shm` files together to a safe location before copying the backup into

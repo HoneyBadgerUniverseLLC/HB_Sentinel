@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing v1.1.0 - Core Engine
+HB Sentinel v1.1.0 - Core Engine
 
 An RSS/Atom assessment toolkit. One scan collects items, grades them, optionally verifies the
 flagged ones against their article, and writes a digest:
@@ -185,7 +185,7 @@ AI_BRIEF_MAX_TOKENS = 2000
 # defaults; load_profile() merges the file over them and apply_profile() binds the
 # module globals that the rest of the code reads.
 DEFAULT_PROFILE = {
-    "name": "HB Briefing",
+    "name": "HB Sentinel",
     "version": "1.0.0",
     "focus": (
         "regulatory action and litigation. That is its core: enforcement by regulators "
@@ -2511,6 +2511,12 @@ def backup_database(destination=None, conn=None):
 
     Uses SQLite's online backup API to copy committed data, including committed WAL
     transactions. A connection with an open write transaction must not be used.
+
+    Raises:
+        OSError: If the backup directory cannot be created (e.g., disk full)
+        sqlite3.DatabaseError: If SQLite fails during backup operations
+        sqlite3.OperationalError: If there is a transaction or operational issue
+        ValueError: If destination samefile source (symlink scenario) or in-memory
     """
     source_path = Path(DB_PATH)
     if conn is not None:
@@ -2532,7 +2538,14 @@ def backup_database(destination=None, conn=None):
             destination.exists() and source_path.exists()
             and destination.samefile(source_path)):
         raise ValueError("Backup destination must differ from the live database")
-    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    # Explicitly handle directory creation failures (e.g., disk full)
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        msg = f"Cannot create backup directory {destination.parent}: {e}"
+        raise OSError(msg) from e
+
     source = conn or sqlite3.connect(str(source_path))
     try:
         target = sqlite3.connect(str(destination))
@@ -2540,6 +2553,9 @@ def backup_database(destination=None, conn=None):
             source.backup(target)
         finally:
             target.close()
+    except sqlite3.DatabaseError as e:
+        msg = f"SQLite failed during backup to {destination}: {e}"
+        raise sqlite3.DatabaseError(msg) from e
     finally:
         if conn is None:
             source.close()
@@ -4956,7 +4972,7 @@ def _prepare_scan(log_callback):
         log_callback(f"  [!] topics.txt: {warning}")
     settings = load_settings()
     source = active_profile_path()
-    log_callback(f"[{_now_hms()}] Starting HB Briefing v{VERSION} across {len(feeds)} feed(s) "
+    log_callback(f"[{_now_hms()}] Starting HB Sentinel v{VERSION} across {len(feeds)} feed(s) "
                  f"- profile {APP_NAME} "
                  f"({source.name if source.exists() else 'built-in default'}), "
                  f"{len(topics)} topic(s), {len(load_watchlist())} target rule(s)")
@@ -6381,7 +6397,7 @@ def check_api(log_callback=print, api_key=None):
     status = ai_status(api_key=api_key)
     if status["mode"] in (AI_MODE_OFFLINE, AI_MODE_DISABLED):
         log_callback(f"AI stages are not active: {status['reason']}.")
-        log_callback("HB Briefing still runs in offline heuristic mode without a model.")
+        log_callback("HB Sentinel still runs in offline heuristic mode without a model.")
         return 1
 
     key = llm_api_key(api_key)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HB Briefing - launcher
+# HB Sentinel - launcher
 #
 # Checks the machine over, installs whatever is missing, then opens the GUI.
 # Safe to run repeatedly: nothing is reinstalled once it is present.
@@ -83,5 +83,5 @@ for pair in ".env:.env.example" "feeds.txt:feeds.txt.example" \
     fi
 done
 
-info "Starting HB Briefing (interpreter: $RUN_PYTHON)"
+info "Starting HB Sentinel (interpreter: $RUN_PYTHON)"
 exec "$RUN_PYTHON" "$PROJECT_DIR/hbnscan_gui.py" "$@"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - Web front end
+HB Sentinel - Web front end
 
 A local web application over the same engine the desktop GUI uses: one page, one JSON API, no
 third-party packages and no build step. It serves the signal grid with filters and search, the
@@ -465,8 +465,8 @@ def _icon_png(size):
 def manifest_payload(token=""):
     """The web app manifest: what makes this installable on iPadOS, ChromeOS and desktop."""
     return {
-        "name": "HB Briefing",
-        "short_name": "HB Briefing",
+        "name": "HB Sentinel",
+        "short_name": "HB Sentinel",
         "description": "Local-first signal monitor: feeds, verdicts and dossiers on your "
                        "own machine.",
         "start_url": "/",
@@ -486,7 +486,7 @@ def manifest_payload(token=""):
     }
 
 
-SERVICE_WORKER = r"""// HB Briefing service worker: keep the shell and the last successful reads on the device,
+SERVICE_WORKER = r"""// HB Sentinel service worker: keep the shell and the last successful reads on the device,
 // so the installed app opens on a plane, a train or a locked-down network.
 const CACHE = "hb-briefing-v1";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png",
@@ -730,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
                 except sqlite3.Error:
                     return self._send(503, {"status": "error",
                                             "detail": "database unavailable"})
-                return self._send(200, {"status": "ok", "product": "HB Briefing"})
+                return self._send(200, {"status": "ok", "product": "HB Sentinel"})
             if not self._read_allowed(route):
                 return self._error(401, "this server needs the token; open /?token=... once")
             if route == "/api/state":
@@ -893,7 +893,7 @@ THEME_CSS = "\n".join(
 LOGIN_PAGE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HB Briefing - token required</title>
+<title>HB Sentinel - token required</title>
 <meta name="robots" content="noindex">
 <style>
   body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
@@ -927,7 +927,7 @@ PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>HB Briefing</title>
+<title>HB Sentinel</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#536B79">
 <meta name="color-scheme" content="dark light">
@@ -935,7 +935,7 @@ PAGE = r"""<!DOCTYPE html>
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="HB Briefing">
+<meta name="apple-mobile-web-app-title" content="HB Sentinel">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   /* Standalone launches (iPad home screen, ChromeOS shelf) must not hide under the notch. */
@@ -1673,7 +1673,7 @@ def serve(host="127.0.0.1", port=8765, token=None, open_browser=True, quiet=Fals
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="HB Briefing web app: signal grid, scan control and exports in a browser.")
+        description="HB Sentinel web app: signal grid, scan control and exports in a browser.")
     parser.add_argument("--host", default="127.0.0.1",
                         help="bind address (default 127.0.0.1; loopback only)")
     parser.add_argument("--port", type=int, default=8765)

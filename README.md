@@ -1,13 +1,13 @@
-<p align="center"><img src="hb-classic-banner.svg" alt="HB Briefing — Independent information and research; Honey Badger Universe" width="960"></p>
+<p align="center"><img src="hb-classic-banner.svg" alt="HB Sentinel — Independent information and research; Honey Badger Universe" width="960"></p>
 
-# HB Briefing
+# HB Sentinel
 
 <p>
-  <a href="https://james-honeybadger.github.io/HB_Briefing/"><img alt="Try the Live Demo" src="https://img.shields.io/badge/%E2%96%B6%20Try%20the%20Live%20Demo-WebAssembly-252f5e?style=for-the-badge"></a>
-  <a href="https://github.com/James-HoneyBadger/HB_Briefing/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/James-HoneyBadger/HB_Briefing?label=Download&style=for-the-badge&color=1d4ed8"></a>
+  <a href="https://james-honeybadger.github.io/HB_Sentinel/"><img alt="Try the Live Demo" src="https://img.shields.io/badge/%E2%96%B6%20Try%20the%20Live%20Demo-WebAssembly-252f5e?style=for-the-badge"></a>
+  <a href="https://github.com/James-HoneyBadger/HB_Sentinel/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/James-HoneyBadger/HB_Sentinel?label=Download&style=for-the-badge&color=1d4ed8"></a>
 </p>
 
-**Nothing to install to see it work:** [open the WebAssembly demo](https://james-honeybadger.github.io/HB_Briefing/),
+**Nothing to install to see it work:** [open the WebAssembly demo](https://james-honeybadger.github.io/HB_Sentinel/),
 drop in a feed or a headline list, and the same engine that powers the desktop app grades it in
 your browser tab. No account, no key, no server — and nothing leaves the page.
 
@@ -16,7 +16,7 @@ answers one question continuously: *which of these items actually matter, why, a
 do about them?* It collects, grades, verifies against the linked article, writes a digest, and
 delivers the result to a desktop grid, a report, an export or your inbox.
 
-HB Briefing is highly configurable. You choose the feeds it reads, the subjects that interest
+HB Sentinel is highly configurable. You choose the feeds it reads, the subjects that interest
 you, the names you track and how strict the assessment should be — the same engine can follow a
 regulator, a market, a competitor, a research field or a single company.
 
@@ -45,7 +45,7 @@ python3 hbnscan.py --tui     # the terminal UI
 
 ## What's new in 1.1
 
-The November 2026 release expands HB Briefing from feed screening into an auditable research workstation: explainable assessments, story-level evidence, change tracking, deterministic daily briefings, preservation and Continuum interchange. It also adds Docker deployment, a browser demo and OPML subscription exchange. See the [changelog](./CHANGELOG.md) and [release downloads](https://github.com/James-HoneyBadger/HB_Briefing/releases/latest).
+The November 2026 release expands HB Sentinel from feed screening into an auditable research workstation: explainable assessments, story-level evidence, change tracking, deterministic daily briefings, preservation and Continuum interchange. It also adds Docker deployment, a browser demo and OPML subscription exchange. See the [changelog](./CHANGELOG.md) and [release downloads](https://github.com/James-HoneyBadger/HB_Sentinel/releases/latest).
 
 ## Install it
 
@@ -59,9 +59,9 @@ key in your own user directory rather than in the program files:
 | Any x86_64 Linux | `.AppImage` | `chmod +x hb-briefing-*.AppImage && ./hb-briefing-*.AppImage` |
 | Arch, Manjaro | `PKGBUILD` | `makepkg -si` |
 | Windows 10/11 | `.exe` | run `hb-briefing-1.1.0-windows-setup.exe` (per user, no admin) |
-| macOS (Apple silicon) | `.dmg` | drag **HB Briefing** to *Applications*; Intel users can run from source |
+| macOS (Apple silicon) | `.dmg` | drag **HB Sentinel** to *Applications*; Intel users can run from source |
 | iPadOS, iPhone, ChromeOS, Android | web app | run `hb-briefing-web --host 0.0.0.0` and *Add to Home Screen* |
-| Nothing installed at all | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Briefing/), or serve `dist/hb-briefing-*-wasm/` |
+| Nothing installed at all | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Sentinel/), or serve `dist/hb-briefing-*-wasm/` |
 | Self-hosted / homelab | Docker | `docker compose up -d` then open `http://127.0.0.1:8765/` |
 
 The packages install four commands — `hb-briefing` (desktop), `hb-briefing-cli`,
@@ -78,7 +78,7 @@ the state directory with `HB_BRIEFING_HOME`, are in [Installing](./docs/INSTALL.
 | **Web app** | `python3 hbnscan.py --serve` | a browser window, a second screen, or a machine without Tk |
 | **Terminal UI** | `python3 hbnscan.py --tui` | SSH and headless servers: table, filters, detail, scan control |
 | **CLI** | `python3 hbnscan.py` | cron, scripts, one-shot scans and exports |
-| **WebAssembly** | [live demo](https://james-honeybadger.github.io/HB_Briefing/) or `python3 packaging/build.py wasm` | no install at all: the engine in a browser tab, on any machine or phone |
+| **WebAssembly** | [live demo](https://james-honeybadger.github.io/HB_Sentinel/) or `python3 packaging/build.py wasm` | no install at all: the engine in a browser tab, on any machine or phone |
 | **Docker** | `docker compose up -d` | a always-on host: the web app plus the daemon, one volume, one port |
 
 The first four share one database and one `settings.json`, so a scan started anywhere appears everywhere,
@@ -170,7 +170,7 @@ it. That is what makes the tool dependable when a matter genuinely cannot be mis
 
 ## Reports you can audit
 
-Most tools that summarise news hide their limits. HB Briefing names them, in every dossier
+Most tools that summarise news hide their limits. HB Sentinel names them, in every dossier
 report, in a section you can check:
 
 ```
@@ -281,7 +281,7 @@ matters for stage 2:
 | `direct` | the publisher's own RSS/Atom feed | works |
 | `query` | a Google News search URL (`site:`, `"exact phrase"`, `OR`, `when:7d`) | works once the redirect is resolved to the publisher URL — unless that publisher refuses automated clients |
 
-Google News item links are encrypted redirects, so HB Briefing decodes the payload (or runs the
+Google News item links are encrypted redirects, so HB Sentinel decodes the payload (or runs the
 `batchexecute` handshake) to recover the publisher URL before fetching an article, and caches the
 result permanently. A publisher that answers `401/403` to automated clients is recorded, logged
 once and skipped for the rest of the scan — triage still works from the feed summary, only
@@ -382,7 +382,7 @@ The text editors remain available for bulk work — both paths write the same fi
 
 ## Research workspace
 
-Collecting is the easy half. HB Briefing also keeps the work that follows: **dossiers**,
+Collecting is the easy half. HB Sentinel also keeps the work that follows: **dossiers**,
 **notes**, **actions** and **cited reports**, in the desktop app and from the shell. Retention
 never deletes the work: a signal added to a dossier, referenced by a note or an action, or
 explicitly preserved with `hbnscan.py preserve` is kept, and `hbnscan.py retention` previews
@@ -525,7 +525,7 @@ Manual equivalent:
 | [Evidence Reporting](./docs/EVIDENCE-REPORTING.md) | Story-aware reports and evidence gaps |
 | [Security Review](./docs/SECURITY-REVIEW.md) | Findings from the targeted security review and their dispositions |
 
-HB Briefing is MIT licensed and uses only the Python standard library plus `python-dotenv`.
+HB Sentinel is MIT licensed and uses only the Python standard library plus `python-dotenv`.
 
 
 ## Repository layout

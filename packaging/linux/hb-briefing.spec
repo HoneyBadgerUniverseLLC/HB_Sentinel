@@ -8,7 +8,7 @@ Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Local-first news and regulatory signal monitor with dossiers and actions
 License:        MIT
-URL:            https://github.com/James-HoneyBadger/HB_Briefing
+URL:            https://github.com/James-HoneyBadger/HB_Sentinel
 Source0:        %{name}-%{version}.tar.gz
 BuildArch:      noarch
 Requires:       python3 >= 3.8
@@ -17,7 +17,7 @@ Requires:       python3-dotenv
 Recommends:     poppler-utils
 
 %description
-HB Briefing monitors RSS and Atom feeds, grades every new item against your own profile,
+HB Sentinel monitors RSS and Atom feeds, grades every new item against your own profile,
 verifies the flagged ones against the linked article, and keeps dossiers, actions and source
 health in a local SQLite file. It works offline with a deterministic heuristic and can call an
 OpenAI-compatible model when a key is configured. The desktop app, the terminal interface and

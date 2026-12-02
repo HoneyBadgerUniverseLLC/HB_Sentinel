@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Briefing - configuration workspace
+HB Sentinel - configuration workspace
 
 Structured, validated access to every scan input, so a front end can change configuration
 without anyone opening a text file by hand:
@@ -302,7 +302,7 @@ def export_opml(path, feeds=None):
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<opml version="2.0">\n'
-        '  <head><title>HB Briefing subscriptions</title></head>\n'
+        '  <head><title>HB Sentinel subscriptions</title></head>\n'
         '  <body>\n'
         f'{outlines}'
         '  </body>\n'

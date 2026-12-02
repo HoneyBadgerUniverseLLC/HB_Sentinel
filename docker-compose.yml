@@ -1,4 +1,4 @@
-# HB Briefing, self-hosted: one service, one volume, one port.
+# HB Sentinel, self-hosted: one service, one volume, one port.
 #
 #   docker compose up -d
 #   docker compose logs -f          # watch a scan

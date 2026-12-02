@@ -1,4 +1,4 @@
-# HB Briefing, in a browser tab
+# HB Sentinel, in a browser tab
 
 This folder holds one HTML page and nothing else. `python3 packaging/build.py wasm` copies it
 next to the engine's modules (`hbnscan.py`, `hbsimilar.py`, `hbversion.py`, `hbwasm.py`) and
@@ -12,7 +12,7 @@ would produce from the same text.
 ## Hosted
 
 The bundle is published to GitHub Pages on every change to this folder:
-**https://james-honeybadger.github.io/HB_Briefing/**. GitHub Pages cannot send
+**https://james-honeybadger.github.io/HB_Sentinel/**. GitHub Pages cannot send
 `Cross-Origin-Opener-Policy`/`Cross-Origin-Embedder-Policy`, so `coi-serviceworker.js` injects
 them and the page reloads once to become cross-origin isolated. That is a best-effort upgrade —
 Pyodide runs fine without it, and the page behaves identically if registration fails.

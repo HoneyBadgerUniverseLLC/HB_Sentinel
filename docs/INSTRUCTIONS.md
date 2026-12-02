@@ -1,6 +1,6 @@
-# HB Briefing — Instructions
+# HB Sentinel — Instructions
 
-Task-oriented steps for getting HB Briefing running and keeping it tuned. For the full
+Task-oriented steps for getting HB Sentinel running and keeping it tuned. For the full
 interface walkthrough see the [User Manual](./USER-MANUAL.md); for the browser and terminal
 front ends see [Web App and Terminal UI](./WEB-APP.md); for internals, schema and algorithms
 see the [Technical Reference](./TECHNICAL-REFERENCE.md).
@@ -9,7 +9,7 @@ see the [Technical Reference](./TECHNICAL-REFERENCE.md).
 
 ## What it does
 
-HB Briefing is a toolkit for assessing RSS/Atom feeds. It watches the feeds you give it,
+HB Sentinel is a toolkit for assessing RSS/Atom feeds. It watches the feeds you give it,
 decides which items are genuine signals, and surfaces them — ranked, explained, briefed and
 optionally mailed to you. It works **with no API key**: a deterministic offline heuristic
 scores every headline. Add an LLM key and two more stages light up: article deep reads (which
@@ -110,7 +110,7 @@ https://news.google.com/rss/search?q=%22class+action%22+telecom&hl=en-US&gl=US&c
 
 **Google News search feeds** are the fastest way to cover anything without a native RSS
 feed: the `q=` parameter accepts full search syntax (`"exact phrase"`, `OR`, `site:`, `when:7d`).
-HB Briefing now resolves the redirect on those links, so items from Google feeds get deep
+HB Sentinel now resolves the redirect on those links, so items from Google feeds get deep
 reads like any other source.
 
 What makes a good source:
@@ -134,7 +134,7 @@ because the default profile is narrow; uncomment the URL lines you want, or star
 Feeds that return HTML instead of XML will be reported as unusable; feeds using DTDs are
 rejected by design.
 
-For a single subject you do not need a feed at all: add it as a topic (§9) and HB Briefing
+For a single subject you do not need a feed at all: add it as a topic (§9) and HB Sentinel
 builds the Google News query for you.
 
 ---

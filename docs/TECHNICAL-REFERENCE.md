@@ -1,6 +1,6 @@
-# HB Briefing — Technical Reference
+# HB Sentinel — Technical Reference
 
-Everything needed to maintain, extend, audit or deploy HB Briefing. It describes the code as
+Everything needed to maintain, extend, audit or deploy HB Sentinel. It describes the code as
 shipped in v1.1.0: the module layout, the configuration model, the scoring ladder, the AI
 contract, the storage schema, the security posture, and the operational procedures. Every
 statement here can be checked against the source; function and constant names are given so it
@@ -41,7 +41,7 @@ same for any feed set.
 
 ## 1. Scope and design goals
 
-HB Briefing turns an arbitrary set of RSS/Atom feeds into a ranked, explained signal stream. It
+HB Sentinel turns an arbitrary set of RSS/Atom feeds into a ranked, explained signal stream. It
 answers one question continuously — *which of these items matter, why, and what should I do about
 them?* — and the answer is produced by a pipeline whose notion of "matters" is configuration, not
 code: a profile supplies the categories, keywords and prompt framing, a topic list supplies the
@@ -1279,7 +1279,7 @@ deep-read state) plus the latest briefing from `latest_briefing(conn)`.
 
 Titles are never hard-coded: each renderer takes `title=None` and resolves it to `APP_NAME` at
 call time, and `export_items` defaults to `f"{APP_NAME} - {n} signals"`. A stale default argument
-captured at import would have kept saying "HB Briefing" under a `cybersecurity` profile.
+captured at import would have kept saying "HB Sentinel" under a `cybersecurity` profile.
 
 `export_rows` strips the provenance prefix from `analysis` — `[Watchlist] `, `[Topic] ` and
 `[Local Heuristic] ` — because the **Priority** column already carries it; `[Deduped]`,
@@ -1320,7 +1320,7 @@ otherwise `context`.
 
 `send_test_notification()` exercises the real code path with a fixed payload, which is what the
 **Send test** button calls. Subject, footer and the test message all interpolate `APP_NAME`, so a
-profile-aware install does not mail everything as "HB Briefing".
+profile-aware install does not mail everything as "HB Sentinel".
 
 ### 16.1 Push transport
 

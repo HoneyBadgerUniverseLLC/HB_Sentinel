@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=HB Briefing (web)
+Name=HB Sentinel (web)
 GenericName=Signal Monitor
-Comment=Open the HB Briefing web app in your browser
+Comment=Open the HB Sentinel web app in your browser
 Exec=hb-briefing-web
 TryExec=hb-briefing-web
 Icon=hb-briefing

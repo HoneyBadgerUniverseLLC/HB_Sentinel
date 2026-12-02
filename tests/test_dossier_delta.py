@@ -269,7 +269,7 @@ class ResearchPackageTest(unittest.TestCase):
         hbworkspace.export_report(self.conn, self.dossier_id, self.root / "r.md", "md")
         package = hbworkspace.research_package(self.conn, self.dossier_id)
         self.assertEqual(package["schema_version"], 1)
-        self.assertEqual(package["origin"]["application"], "HB Briefing")
+        self.assertEqual(package["origin"]["application"], "HB Sentinel")
         self.assertEqual(package["dossier"]["name"], "Acme")
         self.assertGreater(package["record_count"], 0)
         kinds = {record["kind"] for record in package["records"]}

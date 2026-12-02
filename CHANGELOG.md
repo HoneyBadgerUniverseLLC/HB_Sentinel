@@ -13,8 +13,8 @@ A substantial expansion of the local-first RSS/Atom research workstation.
 - Purpose-aware network boundaries, prompt/CSV injection fixes, privacy/connectivity documentation and expanded tests.
 - Source and bundled assets reorganized into dedicated directories; compatibility launchers retained.
 
-[Full comparison](https://github.com/James-HoneyBadger/HB_Briefing/compare/v1.0.0...v1.1.0)
+[Full comparison](https://github.com/James-HoneyBadger/HB_Sentinel/compare/v1.0.0...v1.1.0)
 
 ## 1.0.0 — 2026-11-15
 
-Initial published release. [Release notes](https://github.com/James-HoneyBadger/HB_Briefing/releases/tag/v1.0.0).
+Initial published release. [Release notes](https://github.com/James-HoneyBadger/HB_Sentinel/releases/tag/v1.0.0).

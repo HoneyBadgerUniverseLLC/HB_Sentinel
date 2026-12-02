@@ -187,7 +187,7 @@ def main():
             app.maybe_show_first_run()
             app.update()
             notices = [w for w in app.winfo_children()
-                       if isinstance(w, tk.Toplevel) and w.title() == "Welcome to HB Briefing"]
+                       if isinstance(w, tk.Toplevel) and w.title() == "Welcome to HB Sentinel"]
             assert notices, "the first-run notice did not appear in offline mode"
             labels = [child.cget("text") for child in walk(notices[0])
                       if isinstance(child, tk.Label)]
