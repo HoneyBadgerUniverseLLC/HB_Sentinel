@@ -4,7 +4,7 @@ Each example is a realistic session, run with the commands as they exist today. 
 shown from the repository root; the desktop, web and terminal interfaces can do the same things,
 and every one of them reads and writes the same files.
 
-The Honey Badger Universe designation:
+The Honey Badger Universe LLC designation:
 
 **Independent software for independent minds.**
 
