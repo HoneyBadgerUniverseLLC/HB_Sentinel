@@ -27,8 +27,8 @@ regulator, a market, a competitor, a research field or a single company.
 - **Knows what mode it is in**: the first launch says whether a key is configured — offline
   heuristic grading is complete and free, and adding a key later unlocks deep reads and
   briefings without invalidating a single verdict.
-- **Works with no spend**: a deterministic offline heuristic grades every headline; an LLM key
-  adds article verification and a written briefing.
+- **Works with no spend**: a deterministic offline heuristic grades every headline; local Ollama
+  or a configured remote LLM adds article verification and a written briefing.
 - **Works on any subject**: ten profiles ship, a topic library covers over 200 subjects across 20
   interest areas, and your own files always layer on top.
 - **Turns reading into research**: collect signals into dossiers, write open questions, track
@@ -45,9 +45,20 @@ python3 hbnscan.py --serve   # the web app, in your browser
 python3 hbnscan.py --tui     # the terminal UI
 ```
 
-## What's new in 1.1
+## What's new in 1.3.0 — December 3, 2026
 
-The November 2026 release expands HB Sentinel from feed screening into an auditable research workstation: explainable assessments, story-level evidence, change tracking, deterministic daily briefings, preservation and Continuum interchange. It also adds Docker deployment, a browser demo and OPML subscription exchange. See the [changelog](./CHANGELOG.md) and [release downloads](https://github.com/James-HoneyBadger/HB_Sentinel/releases/latest).
+This release focuses on responsive scanning, reliable local AI inference and accessibility.
+
+- **True scan cancellation:** Stop interrupts active network requests and retry delays, preserves completed assessments and allows another scan without restarting.
+- **Live scan progress:** See the current processing stage, feed position, assessment counts and inference timing.
+- **Native Ollama support:** Discover installed models and use local AI without a cloud API key. Native inference avoids the previous empty-response retry loop.
+- **Performance profiles:** Quick, Balanced, Thorough and Offline, with bounded inference deadlines and an offline fallback after repeated failures.
+- **HB Classic accessibility:** Improved contrast, working font scaling up to 150%, scrollable settings and a more compact toolbar.
+- **Compatibility:** Existing databases, feeds, profiles and settings remain compatible. Python 3.8–3.13 support is retained; the release passed 492 local regression tests and CI on Python 3.8, 3.10, 3.12 and 3.13.
+
+Version 1.2.0 improved explainable, reversible story grouping across republished headlines; version 1.1.0 introduced the auditable research workstation, deterministic briefings, Continuum interchange, Docker and the browser demo.
+
+See the [complete changelog](./CHANGELOG.md), [engineering evidence](./docs/engineering-prompts/13-runtime-recovery-evidence.md) and [official release downloads](https://github.com/James-HoneyBadger/HB_Sentinel/releases/latest).
 
 ## Install it
 
