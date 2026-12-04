@@ -44,6 +44,9 @@ from urllib.parse import urljoin, urlsplit
 
 __all__ = [
     "NetworkError",
+    "Cancelled",
+    "CancelToken",
+    "ensure_cancel",
     "PURPOSES",
     "PURPOSE_FEED",
     "PURPOSE_ARTICLE",
@@ -143,6 +146,140 @@ _CONTROL_OR_SPACE = re.compile(r"[\x00-\x20\x7f]")
 
 class NetworkError(Exception):
     """A request was refused or failed a policy check, with a reason fit for a log line."""
+
+
+class Cancelled(Exception):
+    """An operation stopped because its CancelToken was cancelled."""
+
+    def __init__(self, reason="cancelled"):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class CancelToken:
+    """A cooperative cancellation flag shared by every layer of one scan.
+
+    A blocking socket read cannot poll a flag. Cancellation therefore shuts down the
+    registered sockets from this thread, which makes the blocked read return at once, and
+    runs registered callbacks (a fetch-command child process, for example) so the work
+    underneath stops too. Registration is explicit so cancelling one operation can never
+    close a connection belonging to another.
+    """
+
+    def __init__(self, reason="", event=None):
+        self._event = event if event is not None else threading.Event()
+        self._lock = threading.Lock()
+        self._sockets = set()
+        self._callbacks = []
+        self.reason = reason
+
+    @property
+    def cancelled(self):
+        return self._event.is_set()
+
+    # threading.Event compatibility: the GUI used to pass one of these directly.
+    def is_set(self):
+        return self._event.is_set()
+
+    def set(self):
+        return self.cancel()
+
+    def cancel(self, reason=""):
+        """Mark cancelled, then unblock watchers. Safe to call more than once."""
+        with self._lock:
+            already = self._event.is_set()
+            self._event.set()
+            if reason:
+                self.reason = reason
+            sockets = list(self._sockets)
+            callbacks = list(self._callbacks)
+            self._callbacks.clear()
+        if already:
+            return False
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception:
+                pass
+        for sock in sockets:
+            _shutdown(sock)
+        return True
+
+    def check(self, reason="cancelled"):
+        if self._event.is_set():
+            raise Cancelled(self.reason or reason)
+
+    def sleep(self, seconds):
+        """Wait, returning True when cancelled. Interrupts retry backoff promptly."""
+        if seconds is None or seconds <= 0:
+            return self._event.is_set()
+        return self._event.wait(seconds)
+
+    def wait(self, seconds):
+        return self.sleep(seconds)
+
+    def register_socket(self, sock):
+        if sock is None:
+            return
+        with self._lock:
+            if self._event.is_set():
+                _shutdown(sock)
+                raise Cancelled(self.reason or "cancelled")
+            self._sockets.add(sock)
+
+    def discard_socket(self, sock):
+        if sock is None:
+            return
+        with self._lock:
+            self._sockets.discard(sock)
+
+    def add_callback(self, callback):
+        """Run `callback` on cancel. Returns an unregister function."""
+        with self._lock:
+            if self._event.is_set():
+                invoke = True
+            else:
+                self._callbacks.append(callback)
+                invoke = False
+        if invoke:
+            callback()
+            return lambda: None
+
+        def unregister():
+            with self._lock:
+                try:
+                    self._callbacks.remove(callback)
+                except ValueError:
+                    pass
+
+        return unregister
+
+
+def ensure_cancel(value):
+    """Return a CancelToken for `value`: None, a token, or a threading.Event."""
+    if value is None:
+        return CancelToken()
+    if isinstance(value, CancelToken):
+        return value
+    if hasattr(value, "is_set") and hasattr(value, "set"):
+        return CancelToken(event=value)
+    raise TypeError(f"{type(value).__name__} is not a cancellation token")
+
+
+def _shutdown(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def _response_socket(response):
+    """The socket underneath an http.client response, when it can be reached."""
+    try:
+        raw = response.fp.raw
+    except AttributeError:
+        return None
+    return getattr(raw, "_sock", None)
 
 
 def _address_kind(ip):
@@ -317,13 +454,28 @@ def validate_url(url, purpose):
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):
-    """HTTP connection that dials the validated address instead of resolving again."""
+    """HTTP connection that dials the validated address instead of resolving again.
+
+    The connected socket is registered with the caller's token so cancelling closes it and
+    interrupts a blocked connect, send or receive.
+    """
 
     pinned_address = None
+    cancel_token = None
 
     def connect(self):
         self.sock = socket.create_connection(
             (self.pinned_address, self.port), self.timeout, self.source_address)
+        if self.cancel_token is not None:
+            self.cancel_token.register_socket(self.sock)
+
+    def close(self):
+        sock = self.sock
+        try:
+            super().close()
+        finally:
+            if self.cancel_token is not None and sock is not None:
+                self.cancel_token.discard_socket(sock)
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -334,18 +486,29 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """
 
     pinned_address = None
+    cancel_token = None
 
     def connect(self):
         sock = socket.create_connection(
             (self.pinned_address, self.port), self.timeout, self.source_address)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        if self.cancel_token is not None:
+            self.cancel_token.register_socket(self.sock)
+
+    def close(self):
+        sock = self.sock
+        try:
+            super().close()
+        finally:
+            if self.cancel_token is not None and sock is not None:
+                self.cancel_token.discard_socket(sock)
 
 
-def _handler_classes(target):
+def _handler_classes(target, token=None):
     http_conn = type("PinnedHTTP", (_PinnedHTTPConnection,),
-                     {"pinned_address": target.address})
+                     {"pinned_address": target.address, "cancel_token": token})
     https_conn = type("PinnedHTTPS", (_PinnedHTTPSConnection,),
-                      {"pinned_address": target.address})
+                      {"pinned_address": target.address, "cancel_token": token})
     return http_conn, https_conn
 
 
@@ -395,7 +558,7 @@ def _proxies_for(scheme):
 _lock = threading.Lock()
 
 
-def _build_opener(target, use_proxy):
+def _build_opener(target, use_proxy, token=None):
     """An opener with an explicit handler list.
 
     `build_opener` would quietly add `HTTPRedirectHandler`, `FTPHandler`, `FileHandler` and
@@ -403,7 +566,7 @@ def _build_opener(target, use_proxy):
     handlers would turn a hostile redirect into a local-file read. Both are unacceptable, so
     the handlers are assembled here instead of inherited.
     """
-    http_conn, https_conn = _handler_classes(target)
+    http_conn, https_conn = _handler_classes(target, token)
     opener = urllib.request.OpenerDirector()
     opener.add_handler(urllib.request.ProxyHandler()
                        if use_proxy else urllib.request.ProxyHandler({}))
@@ -421,19 +584,48 @@ def _build_opener(target, use_proxy):
     return opener
 
 
+class _TrackedResponse:
+    """Delegates to the real response and detaches its socket from the token on close."""
+
+    def __init__(self, response, token, sock):
+        self._response = response
+        self._token = token
+        self._sock = sock
+
+    def __getattr__(self, name):
+        return getattr(self._response, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        self.close()
+        return False
+
+    def close(self):
+        try:
+            self._response.close()
+        finally:
+            self._token.discard_socket(self._sock)
+
+
 def open_url(url, purpose, timeout=15, headers=None, method=None, data=None,
-             max_redirects=MAX_REDIRECTS):
+             max_redirects=MAX_REDIRECTS, cancel=None):
     """Open `url` under `purpose`'s policy, returning the live response object.
 
     Redirects are followed here, one validated hop at a time. A non-2xx final response raises
     `urllib.error.HTTPError`, exactly as `urlopen` would, so existing callers keep working.
+    When `cancel` is given, cancelling it shuts down the connection and raises `Cancelled`.
     """
+    token = ensure_cancel(cancel) if cancel is not None else None
     current = url
     visited = []
     for _hop in range(max_redirects + 1):
+        if token is not None:
+            token.check()
         target = validate_url(current, purpose)
         use_proxy = bool(_proxies_for(target.scheme))
-        opener = _build_opener(target, use_proxy)
+        opener = _build_opener(target, use_proxy, token)
         request = urllib.request.Request(target.url, data=data, headers=dict(headers or {}),
                                          method=method)
         try:
@@ -442,6 +634,7 @@ def open_url(url, purpose, timeout=15, headers=None, method=None, data=None,
             location = exc.headers.get("Location") if exc.headers else None
             if exc.code not in REDIRECT_CODES or not location:
                 raise
+            exc.close()
             visited.append(target.url)
             # A relative Location is resolved against the hop that produced it, and the next
             # loop iteration validates the result under the same purpose.
@@ -449,16 +642,36 @@ def open_url(url, purpose, timeout=15, headers=None, method=None, data=None,
             if current in visited:
                 raise NetworkError("redirect loop") from None
             continue
-        return response
+        except (OSError, http.client.HTTPException):
+            if token is not None and token.cancelled:
+                raise Cancelled(token.reason or "cancelled") from None
+            raise
+        if token is None:
+            return response
+        sock = _response_socket(response)
+        if sock is not None:
+            try:
+                token.register_socket(sock)
+            except Cancelled:
+                try:
+                    response.close()
+                except Exception:
+                    pass
+                raise
+        return _TrackedResponse(response, token, sock)
     raise NetworkError(f"more than {max_redirects} redirects")
 
 
-def read_capped(response, limit):
+def read_capped(response, limit, cancel=None):
     """Read at most `limit` bytes, failing before the payload is fully drained.
 
     Content-Length is checked first so an oversized body is refused without reading it, and
     the read itself is bounded so a lying or chunked response cannot grow without limit.
+    With `cancel`, a blocked read is interrupted by the cancellation's socket shutdown.
     """
+    token = ensure_cancel(cancel) if cancel is not None else None
+    if token is not None:
+        token.check()
     headers = getattr(response, "headers", None)
     declared = headers.get("Content-Length") if headers else None
     if declared:
@@ -467,7 +680,26 @@ def read_capped(response, limit):
                 raise NetworkError(f"response declares {declared} bytes; limit is {limit}")
         except ValueError:
             pass
-    raw = response.read(limit + 1)
+    if token is None:
+        raw = response.read(limit + 1)
+    else:
+        chunks = []
+        remaining = limit + 1
+        while remaining > 0:
+            token.check()
+            try:
+                chunk = response.read(min(65536, remaining))
+            except (OSError, ValueError, http.client.HTTPException):
+                if token.cancelled:
+                    raise Cancelled(token.reason or "cancelled") from None
+                raise
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        # A closed socket can also surface as a short EOF rather than an exception.
+        token.check()
+        raw = b"".join(chunks)
     if len(raw) > limit:
         raise NetworkError(f"response exceeds the {limit // 1024} KiB limit")
     return raw

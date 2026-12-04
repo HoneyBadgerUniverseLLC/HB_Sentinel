@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -136,6 +137,42 @@ def main():
         app.update()
         assert not dialog.winfo_exists(), "Save did not close the settings dialog"
         assert len(app.tree.get_children()) == 1, "the grid broke after saving settings"
+
+        # Provider status and workload profile are visible without opening Settings.
+        labels = {str(w.cget("text")) for w in walk(app) if isinstance(w, tk.Label)}
+        assert any(text.startswith("AI:") for text in labels), labels
+        assert "performance:" in labels, labels
+        assert app.profile_var.get() in hbnscan.PERFORMANCE_PROFILES or \
+            app.profile_var.get().startswith("Custom"), app.profile_var.get()
+
+        # Stop must acknowledge in the interface and finish the worker promptly. run_scan is
+        # replaced by a cooperative loop, so this measures the GUI wiring, not the network.
+        def fake_run(log_callback=print, cancel=None, progress=None):
+            progress.set_state(hbnscan.SCAN_STARTING, "smoke")
+            progress.feed_started(1, 1, "https://one.test/rss")
+            log_callback("[PROGRESS] Feed 1/1: https://one.test/rss")
+            while not cancel.is_set():
+                time.sleep(0.02)
+            progress.set_state(hbnscan.SCAN_CANCELLED, "stopped by smoke test")
+
+        with mock.patch.object(hbnscan, "run_scan", side_effect=fake_run):
+            app.start_scan_thread()
+            app.update()
+            assert any(state in app.scan_detail.cget("text")
+                       for state in ("STARTING", "FETCHING", "TRIAGING")), \
+                app.scan_detail.cget("text")
+            started = time.monotonic()
+            app.cancel_scan()
+            assert "CANCELLING" in app.status_lbl.cget("text"), app.status_lbl.cget("text")
+            deadline = started + 2.0
+            while app.is_scanning and time.monotonic() < deadline:
+                app.update()
+                time.sleep(0.02)
+            assert not app.is_scanning, "the worker did not stop after cancel"
+            assert time.monotonic() - started < 2.0, "Stop took longer than two seconds"
+            assert "STOPPED" in app.status_lbl.cget("text"), app.status_lbl.cget("text")
+            assert app.scan_detail.cget("text").startswith("CANCELLED"), \
+                app.scan_detail.cget("text")
 
         # Dossier -> signal -> action -> report, through the real widgets.
         app._dossier_dialog()

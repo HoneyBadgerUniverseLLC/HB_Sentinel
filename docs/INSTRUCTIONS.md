@@ -82,7 +82,7 @@ configuration check. Every scan prints the same line at the top of its log.
 
 Four front ends, one pipeline:
 
-- **Desktop** — press **▶ Run Scan Now**. Progress and a live log appear; **■ Stop** cancels.
+- **Desktop** — press **▶ Scan Now**. The progress panel shows the stage, feed position, AI/deep-read counts and elapsed inference; **■ Stop** cancels in-flight network and inference.
 - **Web** — press **Run scan** in the browser; the same log and grid, no Tk needed.
 - **Terminal** — press `r` in the TUI; `x` cancels.
 - **One shot** — `python3 hbnscan.py`.
@@ -228,7 +228,7 @@ python3 hbnscan.py --auto --daemon        # headless loop honouring the above
 | Run headless forever | `python3 hbnscan.py --daemon` |
 | Run headless via systemd/user session | an `ExecStart` line pointing at `--daemon` |
 | Scan once, from cron | `*/30 * * * * cd /path/to/hb-news-scan && python3 hbnscan.py` |
-| Stop the timer but keep manual runs | switch auto off; **Run scan** and one-shot commands still work |
+| Stop the timer but keep manual runs | switch Auto-Scan off; **Scan Now** and one-shot commands still work |
 
 Intervals are 5–1440 minutes. Only one scan runs at a time: a file lock prevents overlap, and the
 desktop GUI refuses a second instance.

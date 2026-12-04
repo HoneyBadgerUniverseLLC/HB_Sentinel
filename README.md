@@ -439,24 +439,41 @@ actions it referenced.
 
 ## Cost, control and failure modes
 
-Nothing here requires a model. In offline mode the heuristic grades every item and the deterministic daily briefing remains available; only the model-generated stage-3 digest is skipped. With a key, three budgets bound the spend per scan:
+Nothing here requires a model. In offline mode the heuristic grades every item and the deterministic daily briefing remains available; only the model-generated stage-3 digest is skipped. Four named workload profiles keep the spend predictable, and every front end exposes the same choice:
 
-```dotenv
-WATCHDOG_MAX_TRIAGE=40        # screening calls per scan; the remainder score offline
-WATCHDOG_MAX_DEEP_READS=8     # article fetches per scan
-WATCHDOG_BRIEFING=1           # 0 disables the digest (stage 3)
-```
+| Profile | Triage calls | Deep reads | Briefing |
+| --- | ---: | ---: | --- |
+| Quick (5/1) | 5 | 1 | on |
+| **Balanced (10/3)** — default for local models and new installs | 10 | 3 | on |
+| Thorough (40/8) | 40 | 8 | on |
+| Offline (0/0) | 0 | 0 | off |
+
+The GUI puts the profile in the status strip (next to **Auto-Scan**); the values live in `.env`
+as `WATCHDOG_MAX_TRIAGE`, `WATCHDOG_MAX_DEEP_READS` and `WATCHDOG_BRIEFING`, so a CLI or container
+deployment can set the same profile by hand. Triage and deep-read budgets count *attempts*, not
+only successes, and three consecutive failures open a circuit: the rest of that scan scores
+offline, deterministically.
 
 Transient failures are retried rather than degrading the scan: `408`, `429`, `5xx`, connection
 errors and timeouts are retried up to three times with exponential backoff and jitter, honouring
 `Retry-After`; a provider that rejects JSON mode is retried without it; a truncated answer is
-re-asked with a larger token budget. `401`/`402`/`403` fail immediately — a bad key should not
-burn attempts. Every call's `usage` is recorded in `scan_runs`, and the scan log ends with the
-per-run totals.
+re-asked with a larger token budget. The whole call — retries included — is bounded by a total
+deadline (180 s local, 60 s remote), and the backoff sleep is cancellable. `401`/`402`/`403` fail
+immediately — a bad key should not burn attempts. Every call's `usage` is recorded in `scan_runs`,
+and the scan log ends with the per-run totals.
 
 Any OpenAI-compatible endpoint works — DeepSeek by default, with OpenAI, Ollama/local and a custom
 URL selectable in **Settings → LLM / AI Provider** (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`;
-the older `DEEPSEEK_*` names remain as fallbacks).
+the older `DEEPSEEK_*` names remain as fallbacks). **Models…** lists the installed Ollama models
+and fills the field, so a local model is chosen from a picker rather than typed.
+
+**Ollama is spoken to natively.** Its OpenAI-compatible `/v1/chat/completions` route accepts
+`think:false` and ignores it: a Qwen thinking model spends the entire output budget reasoning and
+returns empty content with `finish_reason=length`. A loopback endpoint on port 11434 is therefore
+sent to `/api/chat` with `think:false`, `format:"json"` and `num_predict`; measured on
+`qwen3.5:9b`, one triage fell from a truncated 320-token non-answer (retried until the 180 s
+deadline) to 3–4 s with a valid JSON verdict. Other local servers (LM Studio and friends) keep the
+OpenAI-compatible route, and remote providers are unchanged.
 
 **A key is only needed for a remote provider.** Point `LLM_BASE_URL` at a local server —
 `http://localhost:11434/v1/chat/completions` for Ollama, `http://127.0.0.1:1234/v1/...` for
@@ -470,6 +487,15 @@ replaced by a cloud one.
 
 - **Conditional GET** (`ETag` / `Last-Modified`) per feed, with an 8 MiB payload cap.
 - **DTD/entity rejection** before parsing, so a feed cannot mount an entity-expansion attack.
+- **Stop means stop.** A scan owns a cancellation token; cancelling it shuts down the socket of
+  every request in flight, kills an external fetch-command child, interrupts retry backoff and
+  raises out of inference, feed, article and briefing waits. Items already committed stay; the
+  interrupted item rolls back; the run is recorded as `cancelled`; a new scan can start
+  immediately. Measured in the real GUI: 0.5 ms to acknowledge and 0.02 s to settle. Client-side
+  cancellation is not claimed as server-side cancellation — the model server may finish the
+  abandoned generation.
+- **Scans and connection tests are mutually exclusive.** A process lock plus `ai.lock` stops a
+  test and a scan from competing for the same model server; the loser says so instead of queuing.
 - **One network trust boundary** (`hbnet.py`) in front of every request. The destination
   policy depends on *why* the request is made: a feed endpoint you configured may be on your
   LAN, but a link lifted out of feed content may only reach the public internet. Loopback,

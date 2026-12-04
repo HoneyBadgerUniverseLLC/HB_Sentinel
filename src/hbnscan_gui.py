@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk, messagebox, filedialog, simpledialog
 
 import hbnscan
@@ -41,6 +42,7 @@ if tuple(THEMES) != hbnscan.THEME_NAMES:
 
 BG_MAIN = BG_PANEL = BG_ACCENT = BG_INPUT = BG_SELECT = ""
 FG_TEXT = FG_MUTED = LOG_FG = AMBER = AMBER_HOVER = GREEN = RED = ""
+ACCENT_TEXT = GREEN_TEXT = RED_TEXT = ""
 THEME_NAME = DEFAULT_THEME
 
 
@@ -48,6 +50,7 @@ def apply_theme(name):
     """Bind the module-level palette names used by every widget builder."""
     global BG_MAIN, BG_PANEL, BG_ACCENT, BG_INPUT, BG_SELECT, FG_TEXT, FG_MUTED
     global LOG_FG, AMBER, AMBER_HOVER, GREEN, RED, THEME_NAME
+    global ACCENT_TEXT, GREEN_TEXT, RED_TEXT
     THEME_NAME = name if name in THEMES else DEFAULT_THEME
     theme = hbtheme.palette(THEME_NAME)
     BG_MAIN, BG_PANEL, BG_ACCENT = theme["bg_main"], theme["bg_panel"], theme["bg_accent"]
@@ -55,6 +58,9 @@ def apply_theme(name):
     FG_TEXT, FG_MUTED = theme["fg_text"], theme["fg_muted"]
     AMBER, AMBER_HOVER = theme["accent"], theme["accent_hover"]
     GREEN, RED = theme["green"], theme["red"]
+    ACCENT_TEXT = theme.get("accent_text") or theme["accent"]
+    GREEN_TEXT = theme.get("green_text") or theme["green"]
+    RED_TEXT = theme.get("red_text") or theme["red"]
 
 
 apply_theme(DEFAULT_THEME)
@@ -85,9 +91,12 @@ class SettingsForm:
         if missing:
             raise RuntimeError("settings form is incomplete: " + ", ".join(missing))
 
-    def clear_dates(self):
+    def clear_dates_form(self):
         self.since_var.set("")
         self.until_var.set("")
+
+    def clear_dates(self):
+        self.clear_dates_form()
 
 
 class NewsScanApp(tk.Tk):
@@ -102,6 +111,11 @@ class NewsScanApp(tk.Tk):
         self.configure(bg=BG_MAIN)
 
         self.is_scanning = False
+        self._progress = None
+        self._scan_poll_id = None
+        self._scan_started = 0.0
+        self._cancel_event = None
+        self._llm_test_cancel = None
         self._closing = False
         self.auto_enabled = tk.BooleanVar(value=self.settings["auto_scan"])
 
@@ -144,7 +158,7 @@ class NewsScanApp(tk.Tk):
         body = (
             "Every headline is graded by a deterministic heuristic: same rules, same result, "
             "no network calls, no cost, nothing leaving this machine.\n\n"
-            "Add an API key later to unlock article deep-reads and written briefings \u2014 "
+            "Configure a local AI model or remote API key to unlock article deep-reads and written briefings \u2014 "
             "the verdicts you already have stay valid, and every signal records which layer "
             "graded it.")
         tk.Label(window, text=body, bg=BG_PANEL, fg=FG_MUTED, font=("Sans", 10),
@@ -180,7 +194,7 @@ class NewsScanApp(tk.Tk):
 
         tk.Button(bar, text="Continue offline", command=close, bg=BG_ACCENT, fg="#ffffff",
                   relief="flat", font=("Sans", 10, "bold")).pack(side=tk.LEFT)
-        tk.Button(bar, text="Add an API key\u2026", command=add_key, bg=BG_PANEL, fg=FG_TEXT,
+        tk.Button(bar, text="Configure AI\u2026", command=add_key, bg=BG_PANEL, fg=FG_TEXT,
                   relief="flat", font=("Sans", 10)).pack(side=tk.LEFT, padx=8)
         tk.Button(bar, text="Add starter feeds", command=add_feeds, bg=BG_PANEL, fg=FG_TEXT,
                   relief="flat", font=("Sans", 10)).pack(side=tk.LEFT)
@@ -197,8 +211,66 @@ class NewsScanApp(tk.Tk):
             self.settings["first_run_done"] = True
 
     def _apply_font_scale(self):
-        """Point sizes scale with Tk's points-per-pixel ratio, so one call covers every font."""
-        self.tk.call("tk", "scaling", 1.333 * self.settings["font_scale"] / 100.0)
+        """Set the baseline points-per-pixel ratio; explicit fonts are scaled in pixels.
+
+        On macOS, Tk's `scaling` changes layout arithmetic but not the metrics of a point
+        font, so the user's text-size preference had no visible effect there. Every widget
+        font is therefore converted to a pixel size through `_scaled_font`, which is honoured
+        on all three platforms.
+        """
+        self.tk.call("tk", "scaling", 1.333)
+
+    def _scaled_font(self, family, size, weight=None):
+        """A pixel font at the configured text scale, using Tk's own point conversion."""
+        try:
+            base_px = self.winfo_fpixels(f"{float(size)}p")
+        except tk.TclError:
+            base_px = float(size) * 4.0 / 3.0
+        scale = float(self.settings.get("font_scale", 100) or 100) / 100.0
+        pixels = max(6, int(round(base_px * scale)))
+        return (family, -pixels) + ((weight,) if weight else ())
+
+    def _rescale_widgets(self, root=None):
+        """Apply the text scale to an already-built widget tree, including ttk menus."""
+        scale = self.settings.get("font_scale", 100)
+        stack = [root if root is not None else self]
+        while stack:
+            widget = stack.pop()
+            try:
+                stack.extend(widget.winfo_children())
+            except tk.TclError:
+                continue
+            if isinstance(widget, tk.Menubutton):
+                try:
+                    stack.append(widget.nametowidget(widget.cget("menu")))
+                except (tk.TclError, KeyError):
+                    pass
+            if getattr(widget, "_hb_font_scale", None) == scale:
+                continue
+            try:
+                raw = widget.cget("font")
+            except (tk.TclError, AttributeError):
+                continue
+            if not raw:
+                continue
+            try:
+                actual = tkfont.Font(root=self, font=raw).actual()
+            except tk.TclError:
+                continue
+            size = actual.get("size")
+            if not size:
+                continue
+            logical = getattr(widget, "_hb_font_size", None)
+            if logical is None:
+                logical = (-size * 100.0 / max(1, scale)) if size < 0 else size
+            weight = "bold" if actual.get("weight") == "bold" else None
+            try:
+                widget.configure(font=self._scaled_font(actual.get("family") or "Sans",
+                                                        logical, weight))
+                widget._hb_font_scale = scale
+                widget._hb_font_size = logical
+            except tk.TclError:
+                pass
 
     def _restore_window(self):
         geometry = self.settings["window_geometry"]
@@ -233,25 +305,27 @@ class NewsScanApp(tk.Tk):
     def _setup_styles(self):
         style = ttk.Style(self)
         style.theme_use("clam")
+        scale = float(self.settings.get("font_scale", 100) or 100) / 100.0
         style.configure("Treeview",
                         background=BG_PANEL,
                         foreground=FG_TEXT,
                         fieldbackground=BG_PANEL,
-                        rowheight=28,
+                        rowheight=int(round(28 * scale)),
                         borderwidth=0,
-                        font=("Sans", 10))
+                        font=self._scaled_font("Sans", 10))
         style.configure("Treeview.Heading",
                         background=BG_ACCENT,
-                        foreground=AMBER,
-                        font=("Sans", 10, "bold"),
+                        foreground=ACCENT_TEXT,
+                        font=self._scaled_font("Sans", 10, "bold"),
                         relief="flat")
         style.map("Treeview", background=[("selected", BG_SELECT)])
         style.configure("TNotebook", background=BG_MAIN, borderwidth=0, tabmargins=(0, 4, 0, 0))
         style.configure("TNotebook.Tab", background=BG_ACCENT, foreground=FG_MUTED,
-                        padding=(14, 6), borderwidth=0, font=("Sans", 9, "bold"))
+                        padding=(14, 6), borderwidth=0,
+                        font=self._scaled_font("Sans", 9, "bold"))
         style.map("TNotebook.Tab",
                   background=[("selected", BG_PANEL)],
-                  foreground=[("selected", AMBER)])
+                  foreground=[("selected", ACCENT_TEXT)])
 
     def _header_subtitle(self):
         """Name the profile in force: it can change without restarting."""
@@ -265,11 +339,11 @@ class NewsScanApp(tk.Tk):
                        relief="flat", font=("Sans", 9), highlightthickness=0, bd=0,
                        indicatoron=False, padx=8, pady=3, cursor="hand2")
         menu["menu"].configure(bg=BG_PANEL, fg=FG_TEXT, activebackground=BG_ACCENT,
-                               activeforeground=AMBER, font=("Sans", 9))
+                               activeforeground=ACCENT_TEXT, font=("Sans", 9))
         return menu
 
     def _section_title(self, parent, text):
-        tk.Label(parent, text=text, bg=BG_PANEL, fg=AMBER,
+        tk.Label(parent, text=text, bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 10, "bold")).pack(anchor="w", padx=16, pady=(14, 2))
 
     def _build_ui(self):
@@ -278,6 +352,13 @@ class NewsScanApp(tk.Tk):
         self._build_toolbar()
         self._build_workspace()
         self._build_footer()
+        self._rescale_widgets()
+        self.bind_all("<Map>", self._on_widget_map)
+
+    def _on_widget_map(self, event):
+        """A dialog built after startup gets the same text scale as the main window."""
+        if isinstance(event.widget, tk.Toplevel):
+            self.after_idle(lambda w=event.widget: self._rescale_widgets(w))
 
     def _build_header(self):
         header = tk.Frame(self, bg=BG_PANEL, height=64, padx=18, pady=10)
@@ -285,7 +366,7 @@ class NewsScanApp(tk.Tk):
 
         title_box = tk.Frame(header, bg=BG_PANEL)
         title_box.pack(side=tk.LEFT)
-        tk.Label(title_box, text="HB BRIEFING", bg=BG_PANEL, fg=AMBER,
+        tk.Label(title_box, text="HB SENTINEL", bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 14, "bold")).pack(anchor="w")
         self.header_sub_lbl = tk.Label(title_box, text=self._header_subtitle(),
                                        bg=BG_PANEL, fg=FG_MUTED, font=("Sans", 9))
@@ -293,7 +374,7 @@ class NewsScanApp(tk.Tk):
 
         status_box = tk.Frame(header, bg=BG_PANEL)
         status_box.pack(side=tk.RIGHT)
-        self.status_lbl = tk.Label(status_box, text="● IDLE  |  READY", bg=BG_ACCENT, fg=GREEN,
+        self.status_lbl = tk.Label(status_box, text="● IDLE  |  READY", bg=BG_ACCENT, fg=GREEN_TEXT,
                                    font=("Monospace", 10, "bold"), padx=12, pady=6)
         self.status_lbl.pack(side=tk.RIGHT)
 
@@ -301,42 +382,111 @@ class NewsScanApp(tk.Tk):
         toolbar = tk.Frame(self, bg=BG_MAIN, padx=18, pady=10)
         toolbar.pack(fill=tk.X)
 
-        self.run_btn = tk.Button(toolbar, text="▶ Run Scan Now", command=self.start_scan_thread,
+        self.run_btn = tk.Button(toolbar, text="▶ Scan Now", command=self.start_scan_thread,
                                  bg=AMBER, fg="#0f172a", activebackground=AMBER_HOVER,
-                                 font=("Sans", 10, "bold"), relief="flat", padx=14, pady=6, cursor="hand2")
+                                 font=("Sans", 10, "bold"), relief="flat", padx=14, pady=6, cursor="hand2",
+                                 takefocus=True)
         self.run_btn.pack(side=tk.LEFT, padx=(0, 8))
-
-        for label, command in (("⛭ Configure", self.open_configuration),
-                               ("⚙ Settings", self.open_settings),
-                               ("⤓ Export", self.export_data),
-                               ("📄 Open Report", self.open_report),
-                               ("🗑 Clear Logs", self.clear_logs)):
-            tk.Button(toolbar, text=label, command=command, bg=BG_ACCENT, fg=FG_TEXT,
-                      activebackground=BG_SELECT, font=("Sans", 10), relief="flat",
-                      padx=12, pady=6, cursor="hand2").pack(side=tk.LEFT, padx=4)
 
         self.cancel_btn = tk.Button(toolbar, text="■ Stop", command=self.cancel_scan,
                                     bg=BG_ACCENT, fg=FG_MUTED, activebackground=BG_SELECT,
                                     font=("Sans", 10), relief="flat", padx=12, pady=6,
-                                    state="disabled", cursor="hand2")
+                                    state="disabled", cursor="hand2", takefocus=True)
         self.cancel_btn.pack(side=tk.LEFT, padx=4)
 
-        self.progress = ttk.Progressbar(toolbar, mode="indeterminate", length=120)
+        for label, command in (("⚙ Settings", self.open_settings),
+                               ("⤓ Export", self.export_data)):
+            tk.Button(toolbar, text=label, command=command, bg=BG_ACCENT, fg=FG_TEXT,
+                      activebackground=BG_SELECT, font=("Sans", 10), relief="flat",
+                      padx=10, pady=6, cursor="hand2", takefocus=True
+                      ).pack(side=tk.LEFT, padx=4)
+
+        # Secondary actions live behind one menu so the primary controls stay visible at
+        # 150% text on the 880 px minimum window.
+        more = tk.Menubutton(toolbar, text="More ▾", bg=BG_ACCENT, fg=FG_TEXT,
+                             activebackground=BG_SELECT, activeforeground=ACCENT_TEXT,
+                             font=("Sans", 10), relief="flat", indicatoron=False,
+                             padx=10, pady=6, cursor="hand2")
+        more_menu = tk.Menu(more, tearoff=0, bg=BG_PANEL, fg=FG_TEXT,
+                            activebackground=BG_ACCENT, activeforeground=ACCENT_TEXT,
+                            font=("Sans", 10))
+        more_menu.add_command(label="Feeds and sources", command=self.open_configuration)
+        more_menu.add_command(label="Open report", command=self.open_report)
+        more_menu.add_command(label="Clear logs", command=self.clear_logs)
+        more["menu"] = more_menu
+        more.pack(side=tk.LEFT, padx=4)
+
+        self.scan_row = tk.Frame(self, bg=BG_PANEL)
+        self.scan_row.pack(fill=tk.X)
+        self.scan_detail = tk.Label(self.scan_row, text="", bg=BG_PANEL, fg=FG_TEXT,
+                                    font=("Sans", 11), anchor="w", justify="left",
+                                    height=3, padx=18, pady=2)
+        self.scan_detail.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.progress = ttk.Progressbar(self.scan_row, mode="indeterminate", length=140)
         self._progress_packed = False
 
+        self._build_status_strip()
+
+    def _build_status_strip(self):
+        """Provider status, workload profile and the schedule controls, one compact row."""
+        strip = tk.Frame(self, bg=BG_PANEL, padx=18, pady=3)
+        strip.pack(fill=tk.X)
+        self.provider_lbl = tk.Label(strip, text="", bg=BG_PANEL, fg=FG_MUTED,
+                                     font=("Sans", 9), anchor="w")
+        self.provider_lbl.pack(side=tk.LEFT)
+
+        # Right side, packed right to left: interval, label, Auto-Scan, profile, label.
         self.interval_var = tk.StringVar(value=str(self.settings["scan_interval_minutes"]))
         interval_menu = self._option_menu(
-            toolbar, self.interval_var,
+            strip, self.interval_var,
             [str(v) for v in (5, 10, 15, 30, 60, 120, 240)],
             command=self._on_interval_changed)
-        interval_menu.pack(side=tk.RIGHT, padx=(0, 6))
-        tk.Label(toolbar, text="every", bg=BG_MAIN, fg=FG_MUTED,
+        interval_menu.pack(side=tk.RIGHT)
+        tk.Label(strip, text="every (min)", bg=BG_PANEL, fg=FG_MUTED,
                  font=("Sans", 9)).pack(side=tk.RIGHT, padx=(0, 4))
-
-        tk.Checkbutton(toolbar, text="Auto-Scan", variable=self.auto_enabled,
+        tk.Checkbutton(strip, text="Auto-Scan", variable=self.auto_enabled,
                        command=self._on_auto_toggle,
-                       bg=BG_MAIN, fg=FG_TEXT, selectcolor=BG_PANEL, activebackground=BG_MAIN,
-                       font=("Sans", 10)).pack(side=tk.RIGHT, padx=(0, 8))
+                       bg=BG_PANEL, fg=FG_TEXT, selectcolor=BG_PANEL,
+                       activebackground=BG_PANEL, font=("Sans", 9)
+                       ).pack(side=tk.RIGHT, padx=(0, 14))
+
+        self.profile_var = tk.StringVar(value=hbnscan.performance_profile())
+        choices = list(hbnscan.PERFORMANCE_PROFILES)
+        if self.profile_var.get() not in choices:
+            choices.append(self.profile_var.get())
+        self.profile_menu = self._option_menu(strip, self.profile_var, choices,
+                                              command=self._on_profile_changed)
+        self.profile_menu.pack(side=tk.RIGHT)
+        tk.Label(strip, text="performance:", bg=BG_PANEL, fg=FG_MUTED,
+                 font=("Sans", 9)).pack(side=tk.RIGHT, padx=(0, 4))
+        self.refresh_provider_status()
+
+    def refresh_provider_status(self):
+        if not hasattr(self, "provider_lbl") or not self.provider_lbl.winfo_exists():
+            return
+        status = hbnscan.ai_status()
+        if status["mode"] in (hbnscan.AI_MODE_LOCAL, hbnscan.AI_MODE_REMOTE):
+            text = f"AI: {status['mode']} · {status['model'] or 'model not set'} · {status['host']}"
+            colour = GREEN_TEXT
+        else:
+            text = f"AI: {status['mode']} · offline heuristic (deterministic, no network)"
+            colour = FG_MUTED
+        self.provider_lbl.configure(text=text, fg=colour)
+
+    def _on_profile_changed(self, value):
+        try:
+            hbnscan.apply_performance_profile(value)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Performance profile", str(exc), parent=self)
+            return
+        profile = hbnscan.PERFORMANCE_PROFILES.get(value, {})
+        self.log(f"[INFO] Performance profile: {value} - triage "
+                 f"{profile.get('triage')}/scan, deep reads {profile.get('deep')}/scan, "
+                 f"briefing {'on' if profile.get('briefing') else 'off'}.")
+        if self.is_scanning:
+            self.log("[INFO] The running scan keeps its current budget; the next scan "
+                     "uses the new profile.")
+        self.profile_var.set(hbnscan.performance_profile())
 
     def _build_workspace(self):
         paned = tk.PanedWindow(self, orient=tk.VERTICAL, bg=BG_MAIN, sashwidth=6,
@@ -435,17 +585,21 @@ class NewsScanApp(tk.Tk):
                               command=lambda col=column: self._sort_by_column(col))
         self._apply_column_widths()
         tree_scroll = ttk.Scrollbar(tree_wrap, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=tree_scroll.set)
-        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        tree_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.tree.tag_configure("sev_high", foreground=RED)
-        self.tree.tag_configure("sev_medium", foreground=AMBER)
+        tree_hscroll = ttk.Scrollbar(tree_wrap, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=tree_scroll.set, xscrollcommand=tree_hscroll.set)
+        tree_wrap.grid_rowconfigure(0, weight=1)
+        tree_wrap.grid_columnconfigure(0, weight=1)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        tree_scroll.grid(row=0, column=1, sticky="ns")
+        tree_hscroll.grid(row=1, column=0, sticky="ew")
+        self.tree.tag_configure("sev_high", foreground=RED_TEXT)
+        self.tree.tag_configure("sev_medium", foreground=ACCENT_TEXT)
         self.tree.tag_configure("sev_low", foreground=FG_MUTED)
         self.tree.bind("<Double-1>", self._on_row_double_click)
         self.tree.bind("<Button-3>", self._show_row_menu)
         self.tree.bind("<Button-2>", self._show_row_menu)
         self.row_menu = tk.Menu(self, tearoff=0, bg=BG_PANEL, fg=FG_TEXT,
-                                activebackground=BG_SELECT, activeforeground=AMBER,
+                                activebackground=BG_SELECT, activeforeground=ACCENT_TEXT,
                                 font=("Sans", 9))
         self.row_menu.add_command(label="Open in browser", command=self._open_selected)
         self.row_menu.add_command(label="Copy headline", command=self._copy_selected)
@@ -464,7 +618,7 @@ class NewsScanApp(tk.Tk):
                                    relief="flat", padx=10, pady=6, wrap="word",
                                    state="disabled")
         self.detail_text.pack(fill=tk.X, expand=True)
-        self.detail_text.tag_configure("key", foreground=AMBER, font=("Sans", 9, "bold"))
+        self.detail_text.tag_configure("key", foreground=ACCENT_TEXT, font=("Sans", 9, "bold"))
         self.tree.bind("<<TreeviewSelect>>", self._on_row_select)
 
     def _apply_column_widths(self):
@@ -514,7 +668,7 @@ class NewsScanApp(tk.Tk):
         self.brief_text.configure(yscrollcommand=brief_scroll.set)
         self.brief_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 0), pady=8)
         brief_scroll.pack(side=tk.RIGHT, fill=tk.Y, pady=8, padx=(0, 8))
-        self.brief_text.tag_configure("h", font=("Sans", 12, "bold"), foreground=AMBER,
+        self.brief_text.tag_configure("h", font=("Sans", 12, "bold"), foreground=ACCENT_TEXT,
                                       spacing1=6, spacing3=6)
         self.brief_text.tag_configure("body", spacing3=4)
         self.brief_text.tag_configure("muted", foreground=FG_MUTED)
@@ -542,7 +696,7 @@ class NewsScanApp(tk.Tk):
         left = tk.Frame(body, bg=BG_PANEL)
         left.pack(side=tk.LEFT, fill=tk.Y)
         self.dossier_list = tk.Listbox(left, width=30, bg=BG_INPUT, fg=FG_TEXT,
-                                       selectbackground=BG_SELECT, selectforeground=AMBER,
+                                       selectbackground=BG_SELECT, selectforeground=ACCENT_TEXT,
                                        relief="flat", font=("Sans", 10), activestyle="none",
                                        exportselection=False)
         self.dossier_list.pack(side=tk.LEFT, fill=tk.Y)
@@ -556,7 +710,7 @@ class NewsScanApp(tk.Tk):
                                     font=("Sans", 9), relief="flat", padx=12, pady=8,
                                     wrap="word", state="disabled")
         self.dossier_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 0))
-        self.dossier_text.tag_configure("h", font=("Sans", 11, "bold"), foreground=AMBER,
+        self.dossier_text.tag_configure("h", font=("Sans", 11, "bold"), foreground=ACCENT_TEXT,
                                         spacing1=8, spacing3=4)
         self.dossier_text.tag_configure("muted", foreground=FG_MUTED)
         self.dossier_ids = []
@@ -624,9 +778,9 @@ class NewsScanApp(tk.Tk):
         self.sources_tree.configure(yscrollcommand=source_scroll.set)
         self.sources_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         source_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.sources_tree.tag_configure("bad", foreground=RED)
-        self.sources_tree.tag_configure("warn", foreground=AMBER)
-        self.sources_tree.tag_configure("ok", foreground=GREEN)
+        self.sources_tree.tag_configure("bad", foreground=RED_TEXT)
+        self.sources_tree.tag_configure("warn", foreground=ACCENT_TEXT)
+        self.sources_tree.tag_configure("ok", foreground=GREEN_TEXT)
 
     # -- workspace refresh --------------------------------------------------
 
@@ -758,19 +912,19 @@ class NewsScanApp(tk.Tk):
         win.configure(bg=BG_PANEL)
         win.transient(self)
 
-        tk.Label(win, text="NAME", bg=BG_PANEL, fg=AMBER,
+        tk.Label(win, text="NAME", bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 10, "bold")).pack(anchor="w", padx=16, pady=(14, 2))
         name_var = tk.StringVar(value=existing["name"] if existing else "")
         tk.Entry(win, textvariable=name_var, bg=BG_INPUT, fg=FG_TEXT,
                  insertbackground=FG_TEXT, relief="flat", font=("Sans", 10)
                  ).pack(fill=tk.X, padx=16, ipady=4)
 
-        tk.Label(win, text="KIND", bg=BG_PANEL, fg=AMBER,
+        tk.Label(win, text="KIND", bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 10, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
         kind_var = tk.StringVar(value=existing["kind"] if existing else "subject")
         self._option_menu(win, kind_var, list(ws.DOSSIER_KINDS)).pack(anchor="w", padx=16)
 
-        tk.Label(win, text="SCOPE — the question this dossier answers", bg=BG_PANEL, fg=AMBER,
+        tk.Label(win, text="SCOPE — the question this dossier answers", bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 10, "bold")).pack(anchor="w", padx=16, pady=(12, 2))
         summary_text = tk.Text(win, height=6, bg=BG_INPUT, fg=FG_TEXT,
                                insertbackground=FG_TEXT, relief="flat", wrap="word",
@@ -970,7 +1124,7 @@ class NewsScanApp(tk.Tk):
         win.configure(bg=BG_PANEL)
         win.transient(self)
 
-        tk.Label(win, text="ACTION", bg=BG_PANEL, fg=AMBER,
+        tk.Label(win, text="ACTION", bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 10, "bold")).pack(anchor="w", padx=16, pady=(14, 2))
         title_var = tk.StringVar(value=existing["title"] if existing else "")
         tk.Entry(win, textvariable=title_var, bg=BG_INPUT, fg=FG_TEXT,
@@ -991,7 +1145,7 @@ class NewsScanApp(tk.Tk):
                  insertbackground=FG_TEXT, relief="flat", font=("Monospace", 9)
                  ).pack(side=tk.LEFT, ipady=3)
 
-        tk.Label(win, text="DOSSIER", bg=BG_PANEL, fg=AMBER,
+        tk.Label(win, text="DOSSIER", bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 10, "bold")).pack(anchor="w", padx=16, pady=(10, 2))
         dossier_names = ["(none)"] + [row["name"] for row in dossier_rows]
         current_dossier = "(none)"
@@ -1002,7 +1156,7 @@ class NewsScanApp(tk.Tk):
         dossier_var = tk.StringVar(value=current_dossier)
         self._option_menu(win, dossier_var, dossier_names).pack(anchor="w", padx=16)
 
-        tk.Label(win, text="DETAIL", bg=BG_PANEL, fg=AMBER,
+        tk.Label(win, text="DETAIL", bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 10, "bold")).pack(anchor="w", padx=16, pady=(10, 2))
         detail_text = tk.Text(win, height=5, bg=BG_INPUT, fg=FG_TEXT,
                               insertbackground=FG_TEXT, relief="flat", wrap="word",
@@ -1118,7 +1272,7 @@ class NewsScanApp(tk.Tk):
     def _build_footer(self):
         footer = tk.Frame(self, bg=BG_PANEL, height=28, padx=18)
         footer.pack(fill=tk.X, side=tk.BOTTOM)
-        self.footer_lbl = tk.Label(footer, text="Feeds loaded: 0  |  Database: watchdog_state.db  |  MIT Open Source",
+        self.footer_lbl = tk.Label(footer, text="Feeds loaded: 0  |  Database: watchdog_state.db  |  Honey Badger Universe LLC",
                                    bg=BG_PANEL, fg=FG_MUTED, font=("Sans", 8))
         self.footer_lbl.pack(side=tk.LEFT, pady=4)
 
@@ -1148,44 +1302,141 @@ class NewsScanApp(tk.Tk):
         self.log_text.see(tk.END)
         self.log_text.configure(state="disabled")
 
+    def _poll_scan(self):
+        """Refresh the lifecycle panel from the engine's thread-safe progress snapshot."""
+        self._scan_poll_id = None
+        if self._closing or self._progress is None:
+            return
+        snap = self._progress.snapshot()
+        elapsed = max(0, int(time.monotonic() - self._scan_started))
+        feed_total = snap["feed_total"]
+        feed_text = f"feed {snap['feed_index']}/{feed_total}" if feed_total else "feed --"
+        counters = (
+            f"{elapsed // 60:02d}:{elapsed % 60:02d}  ·  {snap['state']}  ·  {feed_text}  ·  "
+            f"{snap['articles']} items  ·  {snap['new']} new  ·  {snap['flagged']} flagged"
+        )
+        activity = (
+            f"AI {snap['ai_completed']}/{snap['ai_attempts']}  ·  "
+            f"deep {snap['deep_completed']}/{snap['deep_attempts']}  ·  "
+            f"inference {snap['inference_seconds']:.1f}s"
+            + (f"  ·  last OK: {snap['last_ok']}" if snap["last_ok"] else "")
+            + ("  ·  stop requested" if snap["cancel_requested"] else "")
+        )
+        context = snap["current_headline"] or snap["current_feed"] or snap["detail"]
+        if context:
+            context = context if len(context) <= 100 else context[:97] + "..."
+        lines = [counters, activity]
+        if context:
+            lines.append(context)
+        self.scan_detail.configure(text="\n".join(lines))
+        if snap["state"] in (hbnscan.SCAN_STARTING, hbnscan.SCAN_FETCHING,
+                             hbnscan.SCAN_TRIAGING, hbnscan.SCAN_DEEP_READING,
+                             hbnscan.SCAN_GENERATING_BRIEFING, hbnscan.SCAN_CANCELLING):
+            self.status_lbl.configure(text=f"● {snap['state']}...", fg=ACCENT_TEXT)
+        self._update_progress_bar(snap)
+        self._scan_poll_id = self.after(250, self._poll_scan)
+
+    def _update_progress_bar(self, snap):
+        """Determinate while feeds are being counted; indeterminate for unknown stages."""
+        total = snap["feed_total"]
+        if total:
+            # A feed is only finished once its items have been triaged and stored.
+            done = max(0, snap["feed_index"] - 1)
+            if snap["state"] in (hbnscan.SCAN_GENERATING_BRIEFING,
+                                 hbnscan.SCAN_COMPLETED):
+                done = total
+            self.progress.stop()
+            self.progress.configure(mode="determinate", maximum=max(1, total),
+                                    value=max(0, min(done, total)))
+        else:
+            if str(self.progress.cget("mode")) != "indeterminate":
+                self.progress.configure(mode="indeterminate")
+                self.progress.start(12)
+
     def start_scan_thread(self):
         if self.is_scanning or self._closing:
             return
+        busy = hbnscan.ai_owner()
+        if busy:
+            self.log(f"[BUSY] {busy} is using the inference endpoint; scan not started.")
+            self.status_lbl.configure(text="● IDLE  |  AI BUSY", fg=ACCENT_TEXT)
+            return
         self.is_scanning = True
-        self._cancel_event = threading.Event()
+        self._scan_started = time.monotonic()
+        self._progress = hbnscan.ScanProgress()
+        self._progress.set_state(hbnscan.SCAN_STARTING, "preparing scan")
+        self._cancel_event = hbnscan.CancelToken()
+        self.scan_detail.configure(text="00:00  ·  STARTING  ·  preparing scan")
         self.run_btn.configure(state="disabled", text="⏳ Scanning...")
-        self.cancel_btn.configure(state="normal", fg=FG_TEXT)
-        self.status_lbl.configure(text="● SCANNING FEEDS...", fg=AMBER)
+        self.cancel_btn.configure(state="normal", text="■ Stop", fg=FG_TEXT)
+        self.status_lbl.configure(text="● STARTING...", fg=ACCENT_TEXT)
         if not self._progress_packed:
+            self.progress.configure(mode="indeterminate")
             self.progress.pack(side=tk.RIGHT, padx=(0, 12))
             self._progress_packed = True
-        self.progress.start(14)
-        threading.Thread(target=self._run_worker, daemon=True).start()
+        self.progress.start(12)
+        self._poll_scan()
+        threading.Thread(target=self._run_worker,
+                         args=(self._progress, self._cancel_event),
+                         daemon=True).start()
 
     def cancel_scan(self):
-        if self.is_scanning and self._cancel_event is not None:
-            self._cancel_event.set()
-            self.status_lbl.configure(text="● STOPPING...", fg=AMBER)
-            self.log("[INFO] Cancel requested; stopping after the current item.")
+        if not self.is_scanning or self._cancel_event is None:
+            return
+        # cancel() shuts down in-flight sockets and kills a fetch-command child, so the
+        # worker does not have to wait out a timeout before it can stop.
+        self._cancel_event.cancel("stop requested")
+        if self._progress is not None:
+            self._progress.cancel()
+            self._progress.set_state(hbnscan.SCAN_CANCELLING, "stop requested")
+        self.status_lbl.configure(text="● CANCELLING...", fg=ACCENT_TEXT)
+        self.cancel_btn.configure(text="■ Stopping...", state="disabled")
+        self.log("[INFO] Stop requested; waiting for the worker to unwind.")
 
-    def _run_worker(self):
+    def _run_worker(self, progress, token):
         try:
-            hbnscan.run_scan(log_callback=self.log, cancel=self._cancel_event)
+            hbnscan.run_scan(log_callback=self.log, cancel=token, progress=progress)
         except Exception as exc:
             self.log(f"[ERROR] Scan failed: {exc}")
+            progress.error = str(exc)
+            progress.set_state(hbnscan.SCAN_FAILED, str(exc))
         finally:
             self._post(self._scan_finished)
 
     def _scan_finished(self):
         self.is_scanning = False
+        if self._scan_poll_id is not None:
+            try:
+                self.after_cancel(self._scan_poll_id)
+            except tk.TclError:
+                pass
+            self._scan_poll_id = None
         self._stop_progress()
+        snap = self._progress.snapshot() if self._progress is not None else {}
+        state = snap.get("state", hbnscan.SCAN_COMPLETED)
+        elapsed = max(0.0, time.monotonic() - self._scan_started)
+        clock = f"{elapsed:.1f}s" if elapsed < 10 else f"{int(elapsed) // 60:02d}:{int(elapsed) % 60:02d}"
+        summary = (f"{snap.get('new', 0)} new  ·  {snap.get('flagged', 0)} flagged  ·  "
+                   f"AI {snap.get('ai_completed', 0)}/{snap.get('ai_attempts', 0)}  ·  "
+                   f"deep {snap.get('deep_completed', 0)}/{snap.get('deep_attempts', 0)}")
+        if state == hbnscan.SCAN_CANCELLED:
+            self.scan_detail.configure(text=f"CANCELLED after {clock}  ·  {summary}")
+        elif state == hbnscan.SCAN_FAILED:
+            self.scan_detail.configure(
+                text=f"FAILED after {clock}  ·  {snap.get('detail') or snap.get('error')}")
+        else:
+            self.scan_detail.configure(text=f"COMPLETED in {clock}  ·  {summary}")
         if self._closing:
             return
-        self.run_btn.configure(state="normal", text="▶ Run Scan Now")
-        self.cancel_btn.configure(state="disabled", fg=FG_MUTED)
-        cancelled = self._cancel_event is not None and self._cancel_event.is_set()
-        self.status_lbl.configure(text="● IDLE  |  STOPPED" if cancelled else "● IDLE  |  UPDATED",
-                                  fg=AMBER if cancelled else GREEN)
+        self.run_btn.configure(state="normal", text="▶ Scan Now")
+        self.cancel_btn.configure(state="disabled", text="■ Stop", fg=FG_MUTED)
+        if state == hbnscan.SCAN_CANCELLED:
+            self.status_lbl.configure(text="● IDLE  |  STOPPED", fg=ACCENT_TEXT)
+        elif state == hbnscan.SCAN_FAILED:
+            self.status_lbl.configure(text="● IDLE  |  FAILED", fg=RED_TEXT)
+        else:
+            self.status_lbl.configure(text="● IDLE  |  UPDATED", fg=GREEN_TEXT)
+        self.refresh_provider_status()
         self.refresh_table()
         self.refresh_briefing()
         self.refresh_workspace()
@@ -1195,15 +1446,36 @@ class NewsScanApp(tk.Tk):
 
     def _stop_progress(self):
         self.progress.stop()
+        try:
+            self.progress.configure(mode="indeterminate")
+        except tk.TclError:
+            pass
         if self._progress_packed:
             self.progress.pack_forget()
             self._progress_packed = False
 
     def _reset_scan_controls(self):
-        """Used after a UI rebuild: never leave a stale disabled button behind."""
-        if not self.is_scanning:
-            self.run_btn.configure(state="normal", text="▶ Run Scan Now")
-            self.cancel_btn.configure(state="disabled", fg=FG_MUTED)
+        """Used after a UI rebuild: a running scan keeps Stop reachable in the new widgets."""
+        if self.is_scanning:
+            self.run_btn.configure(state="disabled", text="⏳ Scanning...")
+            self.cancel_btn.configure(state="normal", text="■ Stop", fg=FG_TEXT)
+            if not self._progress_packed:
+                self.progress.configure(mode="indeterminate")
+                self.progress.pack(side=tk.RIGHT, padx=(0, 12))
+                self._progress_packed = True
+            self.progress.start(12)
+        else:
+            self.run_btn.configure(state="normal", text="▶ Scan Now")
+            self.cancel_btn.configure(state="disabled", text="■ Stop", fg=FG_MUTED)
+
+    def _refresh_status_strip(self):
+        """Rebuild replaced the profile menu too; resync it with the live budgets."""
+        if hasattr(self, "profile_var"):
+            try:
+                self.profile_var.set(hbnscan.performance_profile())
+            except tk.TclError:
+                pass
+        self.refresh_provider_status()
 
     def _active_filters(self):
         if not hasattr(self, "filter_vars"):
@@ -1312,7 +1584,7 @@ class NewsScanApp(tk.Tk):
         self.footer_lbl.configure(
             text=f"Active Feeds: {feeds_count}  |  Signals: {flagged_total} "
                  f"({high_total} high)  |  {scan_mode}  |  AI: {ai_mode}{window_text}"
-                 f"  |  MIT Licensed — see LICENSE"
+                 f"  |  Honey Badger Universe LLC  |  MIT Licensed"
         )
 
     @staticmethod
@@ -1383,7 +1655,7 @@ class NewsScanApp(tk.Tk):
             self.brief_text.insert(
                 tk.END,
                 "No briefing yet.\n\n"
-                "A briefing is written once per scan, but only when an LLM API key is "
+                "A briefing is written once per scan, but only when an LLM provider is "
                 "configured in .env — it needs a model call to rank and merge the signals.",
                 "muted"
             )
@@ -1617,7 +1889,7 @@ class NewsScanApp(tk.Tk):
         win.configure(bg=BG_PANEL)
         win.transient(self)
 
-        tk.Label(win, text="STANDING TOPICS", bg=BG_PANEL, fg=AMBER,
+        tk.Label(win, text="STANDING TOPICS", bg=BG_PANEL, fg=ACCENT_TEXT,
                  font=("Sans", 11, "bold")).pack(anchor="w", padx=14, pady=(12, 2))
         tk.Label(win,
                  text="One subject per line. A matching item is flagged on subject alone,\n"
@@ -1654,7 +1926,7 @@ class NewsScanApp(tk.Tk):
             count_lbl.config(
                 text=f"{len(active)} active topic(s) - {feeds} Google News feed(s) - "
                      f"limit {hbnscan.TOPIC_LIMIT} topics",
-                fg=RED if len(active) > hbnscan.TOPIC_LIMIT else FG_MUTED,
+                fg=RED_TEXT if len(active) > hbnscan.TOPIC_LIMIT else FG_MUTED,
             )
 
         def insert_library():
@@ -1717,31 +1989,70 @@ class NewsScanApp(tk.Tk):
         txt.bind("<KeyRelease>", lambda _event: update_count())
 
     def open_settings(self):
-        """One dialog assembled from one method per section."""
+        """One dialog assembled from one method per section, scrollable at large text."""
         win = tk.Toplevel(self)
         win.title("HB Sentinel - Settings")
-        win.geometry("600x900")
+        scale = float(self.settings.get("font_scale", 100) or 100) / 100.0
+        width = max(600, min(760, int(600 * scale), self.winfo_screenwidth() - 60))
+        height = max(560, min(960, int(760 * scale), self.winfo_screenheight() - 80))
+        win.geometry(f"{width}x{height}")
         win.configure(bg=BG_PANEL)
         win.transient(self)
 
-        ctx = SettingsForm(win, hbnscan.load_settings())
-        self._settings_profile_section(win, ctx)
-        self._settings_window_section(win, ctx)
-        self._settings_ai_section(win, ctx)
-        self._settings_scan_section(win, ctx)
-        self._settings_notify_section(win, ctx)
-        self._settings_appearance_section(win, ctx)
-        self._settings_data_section(win, ctx)
-        ctx.require_complete()
-
+        # The form is taller than the screen at 150% text; a canvas keeps Save reachable
+        # without shrinking the sections or clipping the last one.
         buttons = tk.Frame(win, bg=BG_PANEL)
-        buttons.pack(fill=tk.X, padx=16, pady=8)
-        tk.Button(buttons, text="Clear dates", command=ctx.clear_dates, bg=BG_ACCENT,
-                  fg=FG_MUTED, font=("Sans", 10), relief="flat", padx=12, pady=6
-                  ).pack(side=tk.LEFT)
+        buttons.pack(fill=tk.X, side=tk.BOTTOM, padx=16, pady=8)
+        tk.Button(buttons, text="Clear dates", command=lambda: ctx.clear_dates(),
+                  bg=BG_ACCENT, fg=FG_MUTED, font=("Sans", 10), relief="flat",
+                  padx=12, pady=6).pack(side=tk.LEFT)
         tk.Button(buttons, text="Save", command=lambda: self._save_settings(ctx),
                   bg=AMBER, fg="#0f172a", font=("Sans", 10, "bold"), relief="flat",
                   padx=16, pady=6).pack(side=tk.RIGHT)
+
+        shell = tk.Frame(win, bg=BG_PANEL)
+        shell.pack(fill=tk.BOTH, expand=True)
+        canvas = tk.Canvas(shell, bg=BG_PANEL, highlightthickness=0, borderwidth=0)
+        scroll = ttk.Scrollbar(shell, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        form = tk.Frame(canvas, bg=BG_PANEL)
+        window_id = canvas.create_window((0, 0), window=form, anchor="nw")
+        form.bind("<Configure>",
+                  lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",
+                    lambda e: canvas.itemconfigure(window_id, width=e.width))
+
+        ctx = SettingsForm(win, hbnscan.load_settings())
+
+        def close_settings():
+            # A running probe holds the inference gate; closing the dialog cancels it
+            # instead of leaving a scan blocked behind an invisible test.
+            if getattr(ctx, "test_cancel", None) is not None:
+                ctx.test_cancel.cancel("settings closed")
+            win.destroy()
+
+        win.protocol("WM_DELETE_WINDOW", close_settings)
+        self._settings_profile_section(form, ctx)
+        self._settings_window_section(form, ctx)
+        self._settings_ai_section(form, ctx)
+        self._settings_scan_section(form, ctx)
+        self._settings_notify_section(form, ctx)
+        self._settings_appearance_section(form, ctx)
+        self._settings_data_section(form, ctx)
+        ctx.require_complete()
+
+        def wheel(event):
+            canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+        stack = [canvas, form]
+        while stack:
+            widget = stack.pop()
+            widget.bind("<MouseWheel>", wheel)
+            widget.bind("<Button-4>", lambda _e: canvas.yview_scroll(-1, "units"))
+            widget.bind("<Button-5>", lambda _e: canvas.yview_scroll(1, "units"))
+            stack.extend(widget.winfo_children())
 
     def _settings_profile_section(self, win, ctx):
         self._section_title(win, "PROFILE")
@@ -1815,10 +2126,10 @@ class NewsScanApp(tk.Tk):
             key_note = "key configured" if status["key_used"] else "no key needed"
             key_status = (f"Configured: {status['mode']} provider, {status['model']} at "
                           f"{status['host']} ({key_note})")
-            status_colour = GREEN
+            status_colour = GREEN_TEXT
         else:
             key_status = f"Not active: {status['reason']}. Offline heuristic only."
-            status_colour = AMBER
+            status_colour = ACCENT_TEXT
         tk.Label(win, text=key_status, bg=BG_PANEL, fg=status_colour, font=("Sans", 9),
                  anchor="w", justify="left", wraplength=500).pack(fill=tk.X, padx=16)
 
@@ -1841,6 +2152,9 @@ class NewsScanApp(tk.Tk):
         tk.Entry(provider_row, textvariable=ctx.model_var, width=22, bg=BG_INPUT, fg=FG_TEXT,
                  insertbackground=FG_TEXT, relief="flat",
                  font=("Monospace", 9)).pack(side=tk.LEFT, ipady=3)
+        tk.Button(provider_row, text="Models…", command=lambda: self._discover_models(ctx),
+                  bg=BG_ACCENT, fg=FG_TEXT, activebackground=BG_SELECT, font=("Sans", 9),
+                  relief="flat", padx=8, pady=2, cursor="hand2").pack(side=tk.LEFT, padx=(6, 0))
 
         url_row = tk.Frame(win, bg=BG_PANEL)
         url_row.pack(fill=tk.X, padx=16, pady=(4, 0))
@@ -1853,7 +2167,7 @@ class NewsScanApp(tk.Tk):
 
         key_row = tk.Frame(win, bg=BG_PANEL)
         key_row.pack(fill=tk.X, padx=16, pady=6)
-        tk.Label(key_row, text="API key:", bg=BG_PANEL, fg=FG_MUTED,
+        tk.Label(key_row, text="API key (remote only):", bg=BG_PANEL, fg=FG_MUTED,
                  font=("Sans", 9)).pack(side=tk.LEFT, padx=(0, 4))
         ctx.key_var = tk.StringVar()
         tk.Entry(key_row, textvariable=ctx.key_var, show="\u2022", bg=BG_INPUT, fg=FG_TEXT,
@@ -1873,34 +2187,119 @@ class NewsScanApp(tk.Tk):
 
         ctx.provider_var.trace_add("write", apply_provider)
 
+    def _discover_models(self, ctx):
+        """List installed Ollama models off the UI thread, then offer a picker."""
+        base = ctx.url_var.get().strip() or hbnscan.LLM_BASE_URL
+
+        def worker():
+            try:
+                models = hbnscan.list_local_models(base)
+            except hbnscan.Cancelled:
+                return
+            self._post(self._show_model_chooser, ctx, base, models)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_model_chooser(self, ctx, base, models):
+        if not ctx.window.winfo_exists():
+            return
+        if not models:
+            messagebox.showinfo(
+                "LLM models",
+                f"No model list at {base or 'the configured endpoint'}.\n\n"
+                "Model discovery is available for a local Ollama server; other "
+                "providers expect the model name to be typed.",
+                parent=ctx.window)
+            return
+        win = tk.Toplevel(ctx.window)
+        win.title("Installed models")
+        win.configure(bg=BG_PANEL)
+        win.transient(ctx.window)
+        tk.Label(win, text=f"Models at {base}", bg=BG_PANEL, fg=FG_MUTED,
+                 font=("Sans", 9), anchor="w", padx=14, pady=8).pack(fill=tk.X)
+        box = tk.Listbox(win, bg=BG_INPUT, fg=FG_TEXT, selectbackground=BG_SELECT,
+                         selectforeground=ACCENT_TEXT, font=("Monospace", 10), relief="flat",
+                         activestyle="none", height=min(10, max(3, len(models))))
+        for name in models:
+            box.insert(tk.END, name)
+        box.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 8))
+        current = ctx.model_var.get().strip()
+        if current in models:
+            box.selection_set(models.index(current))
+        else:
+            box.selection_set(0)
+
+        def use_selection(_event=None):
+            chosen = box.curselection()
+            if chosen:
+                ctx.model_var.set(box.get(chosen[0]))
+            win.destroy()
+
+        buttons = tk.Frame(win, bg=BG_PANEL)
+        buttons.pack(fill=tk.X, padx=14, pady=(0, 12))
+        tk.Button(buttons, text="Cancel", command=win.destroy, bg=BG_ACCENT, fg=FG_TEXT,
+                  relief="flat", font=("Sans", 9), padx=10, pady=4).pack(side=tk.RIGHT)
+        tk.Button(buttons, text="Use model", command=use_selection, bg=AMBER, fg="#0f172a",
+                  relief="flat", font=("Sans", 9, "bold"), padx=12, pady=4
+                  ).pack(side=tk.RIGHT, padx=(0, 6))
+        box.bind("<Double-Button-1>", use_selection)
+        box.bind("<Return>", use_selection)
+        win.bind("<Escape>", lambda _e: win.destroy())
+        box.focus_set()
+
     def _test_llm(self, ctx):
         candidate = ctx.key_var.get().strip() or hbnscan.LLM_API_KEY
-        if not candidate:
-            messagebox.showwarning("LLM provider", "Enter an API key first.", parent=ctx.window)
-            return
         base = ctx.url_var.get().strip()
         if not base:
             messagebox.showwarning("LLM provider", "Enter a base URL.", parent=ctx.window)
             return
-        hbnscan.set_llm_config(base_url=base, model=ctx.model_var.get().strip(),
-                               api_key=candidate)
-        ctx.test_btn.configure(state="disabled", text="Testing...")
+        status = hbnscan.ai_status(base_url=base, api_key=candidate,
+                                   model=ctx.model_var.get().strip())
+        if status["mode"] not in (hbnscan.AI_MODE_LOCAL, hbnscan.AI_MODE_REMOTE):
+            messagebox.showwarning("LLM provider", status["reason"], parent=ctx.window)
+            return
+        busy = hbnscan.ai_owner()
+        if busy:
+            messagebox.showwarning("LLM provider",
+                                   f"{busy} is using the inference endpoint. "
+                                   "Wait for it to finish or stop it first.",
+                                   parent=ctx.window)
+            return
+        # Nothing is written to .env by a test: Save is the only step that changes
+        # configuration, so a failed probe cannot leave a half-applied provider behind.
+        token = hbnscan.CancelToken()
+        ctx.test_cancel = token
+        self._llm_test_cancel = token
+        ctx.test_btn.configure(text="Cancel test", command=lambda: self._cancel_llm_test(ctx))
         self.log(f"[TEST] Calling {base} ({ctx.model_var.get().strip()})...")
 
         def worker():
             lines = []
-            code = hbnscan.check_api(log_callback=lines.append, api_key=candidate)
-            self._post(self._finish_llm_test, ctx, code == 0, lines)
+            code = hbnscan.check_api(log_callback=lines.append, api_key=candidate,
+                                     base_url=base, model=ctx.model_var.get().strip(),
+                                     cancel=token)
+            self._post(self._finish_llm_test, ctx, code == 0, lines, token.cancelled)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _finish_llm_test(self, ctx, ok, lines):
+    def _cancel_llm_test(self, ctx):
+        token = getattr(ctx, "test_cancel", None)
+        if token is not None:
+            token.cancel("test cancelled")
+            self.log("[TEST] Cancelling connection test...")
+
+    def _finish_llm_test(self, ctx, ok, lines, cancelled=False):
+        ctx.test_cancel = None
+        self._llm_test_cancel = None
         for line in lines:
             self.log("  " + line)
         if not ctx.window.winfo_exists():
             return
-        ctx.test_btn.configure(state="normal", text="Test")
-        if ok:
+        ctx.test_btn.configure(text="Test", command=lambda: self._test_llm(ctx))
+        if cancelled:
+            messagebox.showinfo("LLM provider", "The connection test was cancelled.",
+                                parent=ctx.window)
+        elif ok:
             messagebox.showinfo("LLM provider", "Connection works. AI stages are live.",
                                 parent=ctx.window)
         else:
@@ -2020,6 +2419,8 @@ class NewsScanApp(tk.Tk):
 
     def _save_settings(self, ctx):
         win = ctx.window
+        if getattr(ctx, "test_cancel", None) is not None:
+            ctx.test_cancel.cancel("settings saved")
         since = ctx.since_var.get().strip()
         until = ctx.until_var.get().strip()
         for label, value in (("From", since), ("To", until)):
@@ -2095,6 +2496,7 @@ class NewsScanApp(tk.Tk):
             self._rebuild_ui()
             return
         self.refresh_table()
+        self._refresh_status_strip()
         win.destroy()
 
     def export_data(self):
@@ -2216,6 +2618,7 @@ class NewsScanApp(tk.Tk):
         self._build_ui()
         self.after(60, self._restore_sash)
         self._reset_scan_controls()
+        self._refresh_status_strip()
         self.refresh_table()
         self.refresh_briefing()
         self.refresh_workspace()
@@ -2234,12 +2637,19 @@ class NewsScanApp(tk.Tk):
     def _on_close(self):
         self._persist_window_state()
         self._closing = True
-        for after_id in (self._ui_after_id, self._auto_after_id):
+        # A worker must not outlive the interpreter with a live socket; cancelling here also
+        # releases the inference gate, so the next launch is not blocked by a ghost scan.
+        if self._cancel_event is not None:
+            self._cancel_event.cancel("window closed")
+        if getattr(self, "_llm_test_cancel", None) is not None:
+            self._llm_test_cancel.cancel("window closed")
+        for after_id in (self._ui_after_id, self._auto_after_id, self._scan_poll_id):
             if after_id is not None:
                 try:
                     self.after_cancel(after_id)
                 except tk.TclError:
                     pass
+        self._ui_after_id = self._auto_after_id = self._scan_poll_id = None
         self.destroy()
 
 

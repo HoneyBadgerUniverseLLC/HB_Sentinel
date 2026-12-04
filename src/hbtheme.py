@@ -30,9 +30,14 @@ PALETTE = {
     "text_muted": "#59656A",
     "border": "#B6BCB8",
     "brand": "#A88B55",
+    # Text roles need a darker gold than the decorative brand fill: #A88B55 on the panel is
+    # 2.5:1, fine for a button background but not for body-sized text.
+    "brand_text": "#655020",
     "success": "#66856C",
+    "success_text": "#35603F",
     "warning": "#A88B55",
     "error": "#A45D58",
+    "error_text": "#8C3B36",
     "information": "#536B79",
 }
 
@@ -49,6 +54,8 @@ THEMES = {
         "line_soft": "#CFD3CC", "hover": PALETTE["selection"],
         "info": PALETTE["information"], "warning": PALETTE["warning"],
         "blue": "#3F5F76", "violet": "#6F5A86",
+        "accent_text": PALETTE["brand_text"], "green_text": PALETTE["success_text"],
+        "red_text": PALETTE["error_text"],
     },
     "dark": {
         "bg_main": "#12161f", "bg_panel": "#1a202c", "bg_accent": "#252e3f",
@@ -93,6 +100,7 @@ THEMES = {
         "border": "#d8d2bd", "line": "#d8d2bd", "line_soft": "#e7e0cc",
         "hover": "#e9e2cd", "info": "#268bd2", "warning": "#b58900",
         "blue": "#268bd2", "violet": "#6c71c4",
+        "accent_text": "#7A5B00", "green_text": "#4F6000", "red_text": "#A32422",
     },
     "contrast": {
         "bg_main": "#000000", "bg_panel": "#0b0b0b", "bg_accent": "#1f1f1f",

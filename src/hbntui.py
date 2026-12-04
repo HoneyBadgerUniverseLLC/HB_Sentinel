@@ -155,7 +155,8 @@ def scan_worker(state, cancel):
 
     try:
         new_count, flagged = hbnscan.run_scan(log_callback=log, cancel=cancel)
-        state.status = f"scan complete: {new_count} new, {flagged} flagged"
+        outcome = "scan cancelled" if cancel.is_set() else "scan complete"
+        state.status = f"{outcome}: {new_count} new, {flagged} flagged"
     except Exception as exc:                                  # noqa: BLE001
         state.status = f"scan failed: {type(exc).__name__}: {exc}"
     finally:
@@ -168,7 +169,7 @@ def start_scan(state):
     state.scanning = True
     state.last_started = datetime.now()
     state.status = "scanning…"
-    cancel = threading.Event()
+    cancel = hbnscan.CancelToken()
     state.cancel = cancel
     threading.Thread(target=scan_worker, args=(state, cancel), daemon=True).start()
 
@@ -393,7 +394,7 @@ def handle_key(state, key):
     elif key == ord("x"):
         cancel = getattr(state, "cancel", None)
         if cancel is not None:
-            cancel.set()
+            cancel.cancel("stop requested")
             state.status = "cancellation requested"
     elif key == ord("a"):
         state.toggle_schedule()

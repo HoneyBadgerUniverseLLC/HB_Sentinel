@@ -1,0 +1,5 @@
+# Local AI provider optimization
+
+Reference installation: Ollama on macOS, http://127.0.0.1:11434/v1/chat/completions, qwen3.5:9b, no API key. Existing local edits request think=false, limit triage to 10 and deep reads to 3, and retain briefing. Verify actual provider behavior: Ollama's OpenAI-compatible interface may not honor think=false; investigate its native API if needed. Benchmark rather than assume. Avoid silently switching to cloud.
+
+Discover installed models, offer a model selector, preserve remote authentication and allow keyless local endpoints. Bound context, response size, token expansion, retries and total inference deadlines. Count attempted deep reads, not only successful ones. Implement circuit breaking and deterministic fallback. Make connection tests lightweight, exclusive and cancellable. Keep Quick (5/1), Balanced (10/3), Thorough (40/8) and Offline (0/0) profiles configurable; Balanced is the proposed local default. Retain briefing for AI profiles. Measure inference time, scan time, memory use and cancellation latency. Never disclose credentials or weaken URL validation.

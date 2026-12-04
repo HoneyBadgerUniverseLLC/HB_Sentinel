@@ -641,7 +641,7 @@ def env_limits():
     return {
         "deep_read": as_flag("WATCHDOG_DEEP_READ", True),
         "briefing": as_flag("WATCHDOG_BRIEFING", True),
-        "max_triage": as_int("WATCHDOG_MAX_TRIAGE", 40),
+        "max_triage": as_int("WATCHDOG_MAX_TRIAGE", 10),
         "max_deep_reads": as_int("WATCHDOG_MAX_DEEP_READS", hbnscan.MAX_DEEP_READS),
         "brief_hours": as_int("WATCHDOG_BRIEF_HOURS", 24),
     }

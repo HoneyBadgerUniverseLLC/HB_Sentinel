@@ -112,7 +112,7 @@ class LocalProviderTest(unittest.TestCase):
             headers = {}
 
             def read(self, size=-1):
-                return json.dumps({"choices": [{"message": {"content": "{}"}}]}).encode()
+                return json.dumps({"message": {"content": "{}"}, "done_reason": "stop"}).encode()
 
             def __enter__(self):
                 return self
@@ -122,7 +122,7 @@ class LocalProviderTest(unittest.TestCase):
 
         def fake_open(url, purpose, timeout=None, headers=None, method=None, data=None,
                       **kwargs):
-            captured.update(headers=headers, url=url)
+            captured.update(headers=headers, url=url, data=data)
             return FakeResponse()
 
         with mock.patch.object(hbnscan, "LLM_BASE_URL",
@@ -131,7 +131,10 @@ class LocalProviderTest(unittest.TestCase):
              mock.patch.object(hbnscan.hbnet, "open_url", side_effect=fake_open):
             hbnscan._call_deepseek("system", "user", 16)
         self.assertNotIn("Authorization", captured["headers"])
-        self.assertEqual(captured["url"], "http://localhost:11434/v1/chat/completions")
+        # Ollama's OpenAI-compatible route ignores think=false; the native route honours it,
+        # so a local 11434 endpoint is spoken to natively.
+        self.assertEqual(captured["url"], "http://localhost:11434/api/chat")
+        self.assertFalse(json.loads(captured["data"])["think"])
 
 
 class FirstRunFlagTest(unittest.TestCase):

@@ -139,11 +139,16 @@ and secrets.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ HB BRIEFING     v1.2.0 | HB Sentinel | weighted triage, deep reads …      │
+│ HB SENTINEL     v1.2.0 | HB Sentinel | weighted triage, deep reads …      │
 │                                        ● IDLE | READY                    │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ ▶ Run Scan Now │ ✎ Edit Feeds │ 🎯 Topics │ ⚙ Settings │ ⤓ Export │ 📄 Report │
-│ 🗑 Clear Logs │ ■ Stop │ ▓▓▓ progress           □ Auto-Scan  every [30 ▾] │
+│ ▶ Scan Now │ ■ Stop │ ⚙ Settings │ ⤓ Export │ More ▾        ▓▓▓ progress  │
+│ 00:12 · TRIAGING · feed 3/12 · 42 items · 5 new · 2 flagged              │
+│ AI 4/6 · deep 1/2 · inference 12.3s · last OK: stored: Acme fined        │
+│ FTC sues Acme Fiber over returned-equipment fees                         │
+├──────────────────────────────────────────────────────────────────────────┤
+│ AI: local · qwen3.5:9b · 127.0.0.1   performance: Balanced ▾  □ Auto-Scan │
+│                                                      every (min) [30 ▾]  │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ ┌ Flagged Signals │ AI Briefing ┐                                       │
 │ │ FLAGGED INTELLIGENCE SIGNALS (Double-click row to open URL)           │
@@ -156,28 +161,33 @@ and secrets.
 │ └───────────────────────────────────────────────────────────────┘       │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ LIVE WATCHDOG TELEMETRY LOG                                              │
-│ [2025-…] [INFO] Fetching 15 feeds…                                       │
+│ [2025-…] [STATE] FETCHING | …                                            │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ Feeds loaded: 15 | Database: watchdog_state.db | MIT Open Source         │
+│ Feeds loaded: 15 | Database: watchdog_state.db | Honey Badger Universe LLC│
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Header** — product name, version, the active profile's name, and a status badge: `IDLE`,
-`SCANNING`, `DONE`, `CANCELLED`, or an error state.
+**Header** — product name, version, the active profile's name, and a status badge. During a
+scan it shows the lifecycle state (`STARTING`, `FETCHING`, `TRIAGING`, `DEEP_READING`,
+`GENERATING_BRIEFING`, `CANCELLING`); afterwards it returns to `IDLE` with the outcome
+(`UPDATED`, `STOPPED` or `FAILED`).
 
 **Toolbar**
 
 | Control | Effect |
 | --- | --- |
-| **▶ Run Scan Now** | Starts a scan in a worker thread; the UI stays responsive |
-| **⛭ Configure** | The configuration workspace: sources, topics, targets, the profile's criteria, scan limits, notification transport and diagnostics |
-| **⚙ Settings** | Quick settings: profile choice, feed date window, LLM provider, schedule, appearance, backup |
+| **▶ Scan Now** | Starts a scan in a worker thread; the UI stays responsive and F5 is not needed |
+| **■ Stop** | Cancels the scan at once (see §4.2); disabled when idle |
+| **⚙ Settings** | Profile, feed dates, LLM provider and model picker, schedule, notifications, appearance and backup |
 | **⤓ Export** | Writes the current signals to a chosen format |
-| **📄 Open Report** | Opens `latest_report.md` in your default viewer |
-| **🗑 Clear Logs** | Clears the log pane only (no data is deleted) |
-| **■ Stop** | Requests cancellation; the scan finishes the item in flight |
-| **Auto-Scan** | Enables the scheduled loop according to the interval and scanning window |
-| **every [N ▾]** | The scan interval: 5, 10, 15, 30, 60, 120 or 240 minutes, saved the moment you pick it |
+| **More ▾** | Feeds and sources, open `latest_report.md`, clear the log pane |
+
+**Status strip** — provider and model (`AI: local · qwen3.5:9b · 127.0.0.1`, or `AI: offline`),
+the **performance** profile, **Auto-Scan**, and the interval. The progress panel below the toolbar
+shows the state, elapsed time, feed position, items examined, new and flagged counts,
+attempted/completed AI and deep-read calls, active inference time, the last successful operation
+and the current headline. The bar is determinate while feeds are being counted and indeterminate
+before the feed total is known.
 
 **Signal table** — six columns: time detected, publication date, severity, category, headline,
 assessment. The **Published** column shows the date the publisher gave, or `undated` when the
@@ -396,22 +406,38 @@ rows whose headline never mentions it still appear, because the entity column is
 
 ### 4.2 Progress and cancellation
 
-While scanning, the status badge reads `SCANNING` and the progress bar animates. **■ Stop**
-sets a cancellation flag: the current item completes, results already found are kept, the log
-records `CANCELLED`, and the report is still written. This is deliberate — an interrupted scan
-should never lose work.
+While scanning, the badge and the progress panel name the current stage. **■ Stop** does not
+wait for a model call or a stalled publisher: it cancels the scan's token, which shuts down the
+socket of every request in flight, kills an external fetch-command child, interrupts retry
+backoff, and raises out of feed, article, triage, deep-read and briefing waits. The badge turns
+amber `CANCELLING` immediately; the scan then settles as `CANCELLED` — measured at 0.5 ms to
+acknowledge and 0.02 s to finish in the live GUI.
+
+Work is not lost. Each finished item is committed as it is judged, so everything already found
+stays; the item in flight is rolled back whole. The run is written to `scan_runs` with
+`cancelled=1`, the log ends with `[STATE] CANCELLED`, and the report is not regenerated from a
+partial scan. A new scan can start immediately without restarting the application. The same
+token cancels a connection test from **Settings → LLM / AI Provider → Test** (the button becomes
+**Cancel test**), and a test cannot run while a scan is using the model server (or vice versa).
+
+Client-side cancellation returns control immediately, but the model server may continue the
+abandoned generation; HB Sentinel does not claim server-side inference cancellation.
 
 ### 4.3 One scan at a time
 
 A file lock (`scan.lock`, `fcntl.flock`) prevents overlapping scans, and a second GUI instance
-refuses to start while the first is alive (`.hb-briefing-gui.lock`). If a scan was killed
-abruptly on a system where locking is unreliable, delete the stale `.lock` files.
+refuses to start while the first is alive (`.hb-briefing-gui.lock`). A second, process-wide
+inference gate (`ai.lock`) makes a scan and a connection test mutually exclusive even in different
+processes; the refused operation says which one holds the gate instead of waiting. If a scan was
+killed abruptly on a system where locking is unreliable, delete the stale `.lock` files.
 
 ### 4.4 How long a scan takes
 
-Roughly 3–10 seconds for feed fetching, plus, with AI enabled, ~1 second per triage call and
-2–5 seconds per deep read. With the defaults (40 triage, 8 deep reads) expect 30–90 seconds.
-Offline scans finish in seconds.
+Roughly 3–10 seconds for feed fetching, plus, with AI enabled, 3–4 seconds per local triage call
+on `qwen3.5:9b` and 2–5 seconds per deep read. The Balanced profile (10 triage, 3 deep reads)
+usually finishes in 30–60 seconds; measured end-to-end, five items took 15.8 s with 43.9 MB peak
+resident memory in the engine process. Thorough (40/8) is the long sweep. Offline scans finish in
+seconds.
 
 ---
 
@@ -1210,10 +1236,12 @@ topics, settings, custom profiles and .env; protect copies containing credential
 
 ### 15.5 Cost control
 
-With AI enabled, cost is bounded per scan rather than per feed: at most 40 triage calls and 8
-deep reads. Triage is a few hundred tokens; a deep read is a few thousand. Expect fractions of
-a cent per scan on budget providers. Each run records calls, prompt tokens and completion
-tokens, so actual spend is auditable rather than estimated.
+With AI enabled, cost is bounded per scan rather than per feed by the selected profile:
+Balanced (the default) allows 10 triage calls and 3 deep reads; Quick 5/1; Thorough 40/8;
+Offline none. Triage is a few hundred tokens; a deep read is a few thousand. Expect fractions
+of a cent per scan on budget providers. Each run records calls, prompt tokens and completion
+tokens, so actual spend is auditable rather than estimated. A run stops calling a failing
+endpoint after three consecutive failures.
 
 ---
 

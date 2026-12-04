@@ -339,8 +339,8 @@ screen shows is what the file holds.
 | `WATCHDOG_PROFILE` | — | Profile name or path (beats the `profile` setting) |
 | `WATCHDOG_DEEP_READ` | `1` | Enable stage 2 |
 | `WATCHDOG_BRIEFING` | `1` | Enable stage 3 |
-| `WATCHDOG_MAX_DEEP_READS` | `8` | Stage-2 budget per scan |
-| `WATCHDOG_MAX_TRIAGE` | `40` | Stage-1 budget per scan; the rest are scored offline |
+| `WATCHDOG_MAX_DEEP_READS` | `3` default (Quick `1`, Thorough `8`) | Stage-2 attempts per scan |
+| `WATCHDOG_MAX_TRIAGE` | `10` default (Quick `5`, Thorough `40`) | Stage-1 attempts per scan; the rest are scored offline |
 | `WATCHDOG_BRIEF_HOURS` | `24` | Look-back window for briefing inputs |
 | `WATCHDOG_SIMILARITY` | `0.7` | Story-grouping floor for the title+summary comparison; `0` disables the similarity pass |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SECURITY` | — | Mail transport (`starttls`/`ssl`/`none`) |
@@ -653,7 +653,7 @@ commented out); `ensure_data_files` copies it to `topics.txt` on first run.
 topics the reader follows…"*. It is appended to the triage and deep-read system prompts and to
 the briefing system prompt, which is why a topic can lift an item the model would otherwise
 call background. Because topics come from the user's own files, they are trusted input — the
-untrusted data is always the feed item, which is fenced separately (§11.4).
+untrusted data is always the feed item, which is fenced separately (§11.5).
 
 ---
 
@@ -935,36 +935,91 @@ database and shown in the grid (`model` / `offline`); `describe_grading_mode()` 
 including which host the local server is on. A local endpoint is never silently swapped for a
 cloud one: a failure falls back to the deterministic heuristic, which is logged.
 
+**A local Ollama server is spoken to natively.** Its OpenAI-compatible
+`/v1/chat/completions` accepts `think` and ignores it; a Qwen thinking model then spends the whole
+output budget on reasoning and returns empty content with `finish_reason=length`. When the
+endpoint is loopback/private on port 11434, `_ollama_native_endpoint()` derives
+`…/api/chat` and `_chat_payload` sends `think:false`, `format:"json"`, `stream:false` and
+`options.num_predict`. This is provider selection, not a cloud fallback: other local servers keep
+the OpenAI-compatible body, and a remote endpoint is never chosen silently. Measured on
+`qwen3.5:9b`, one triage went from a truncated 320-token non-answer (retried until the 180 s
+deadline) to 3–4 s with a valid verdict. `list_local_models()` reads `/api/tags` with a 3 s bound
+for the **Models…** picker.
+
 The three stages differ only in system prompt, user payload, `max_tokens` and temperature:
 
-| Stage | System prompt | max_tokens | Temperature | Budget |
+| Stage | System prompt | max_tokens | Temperature | Budget (Balanced; Quick/Thorough/Offline) |
 | --- | --- | --- | --- | --- |
-| Triage | `TRIAGE_SYSTEM` + watchlist + topics | 320 | 0.2 | `WATCHDOG_MAX_TRIAGE` (40) |
-| Deep read | `DEEP_SYSTEM` + watchlist + topics | 700 | 0.2 | `WATCHDOG_MAX_DEEP_READS` (8) |
-| Briefing | `BRIEFING_SYSTEM` + topics | 2000 | 0.3 | one per scan |
+| Triage | `TRIAGE_SYSTEM` + watchlist + topics | 320 | 0.2 | 10 (5 / 40 / 0) |
+| Deep read | `DEEP_SYSTEM` + watchlist + topics | 700 | 0.2 | 3 (1 / 8 / 0) |
+| Briefing | `BRIEFING_SYSTEM` + topics | 2000 | 0.3 | one per scan; off in Offline |
+
+Budgets are attempts, not successes: a server that accepts requests and then fails cannot extend
+a scan. `apply_performance_profile()` writes the same three `.env` keys the CLI uses.
 
 ### 11.2 `_call_deepseek` contract
 
-1. POST JSON with `response_format={"type": "json_object"}`.
-2. **400 with `response_format`** → retry once with JSON mode off (some OpenAI-compatible
-   servers reject the field). `_extract_json` then strips code fences and finds the first
-   balanced object.
+1. **Transport.** Local Ollama on 11434 → `POST /api/chat` with `think:false` and
+   `format:"json"`. Everything else → OpenAI-compatible JSON with
+   `response_format={"type": "json_object"}`. The key is sent only when one exists.
+2. **400 with JSON mode** → retry once without it (some compatible servers reject the field).
+   `_extract_json` then strips code fences and finds the first balanced object.
 3. **408/429/500/502/503/504, URLError, timeout** → retry up to `AI_MAX_ATTEMPTS` (3) with
    exponential backoff `1.5·2^(n-1)` plus jitter, honouring `Retry-After` up to
-   `AI_MAX_RETRY_DELAY` (20 s).
-4. **`finish_reason == "length"`** → re-ask with `max_tokens` doubled, ceiling
-   `AI_MAX_TOKENS_CEILING` (8000). This exists because a truncated briefing JSON loses the
-   whole digest.
-5. Every call records `usage` into `USAGE` (`_record_usage`).
+   `AI_MAX_RETRY_DELAY` (20 s). The sleep is a `CancelToken.sleep()`, so Stop interrupts it.
+4. **Total deadline.** The whole call, retries included, is bounded by
+   `AI_TOTAL_TIMEOUT_LOCAL` (180 s) or `AI_TOTAL_TIMEOUT_REMOTE` (60 s). A retry cannot outlive
+   it, and the per-attempt socket timeout is clamped to the time remaining.
+5. **`finish_reason`/`done_reason == "length"`** → re-ask with `max_tokens` doubled, ceiling
+   `AI_MAX_TOKENS_CEILING` (8000), within the same deadline.
+6. **Usage.** OpenAI reports `usage`; native Ollama's `prompt_eval_count`/`eval_count` are mapped
+   into the same `USAGE` counters by `_record_usage`.
+7. **Cancellation.** Every request is opened through `hbnet.open_url(..., cancel=token)` and read
+   with `hbnet.read_capped(..., cancel=token)`. `hbnet.Cancelled` is re-raised by the AI stages
+   and is *not* an "AI failure", so it cannot be swallowed by the heuristic fallback.
 
-### 11.3 Failure semantics: fail open
+### 11.3 Cancellation, lifecycle and the inference gate
 
-Every AI failure — no key, HTTP error after retries, unparseable JSON, out-of-contract fields —
+`hbnet.CancelToken` is shared by a scan's worker thread and every layer below it:
+
+- `cancel()` sets the flag, runs registered callbacks and `shutdown()`s every registered socket.
+  A blocked header or body read returns immediately; the fetch-command child is killed by its
+  callback; retry backoff waits on the token's event.
+- `check()` raises `hbnet.Cancelled`; `sleep()` returns early on cancel. `ensure_cancel()` adapts
+  a plain `threading.Event`, which keeps older callers working.
+- `hbnet.open_url` registers the pinned connection's socket (including after TLS wrapping) and
+  wraps the response so closing it detaches the socket. `read_capped` checks the token between
+  bounded reads.
+- DNS resolution and the TCP connect phase remain bounded by the request timeout rather than
+  interruptible; that limitation is stated rather than hidden. Client-side cancellation returns
+  at once, but server-side inference may continue.
+
+Lifecycle states are `IDLE`, `STARTING`, `FETCHING`, `TRIAGING`, `DEEP_READING`,
+`GENERATING_BRIEFING`, `CANCELLING`, `CANCELLED`, `COMPLETED`, `FAILED`. `ScanProgress` is the
+thread-safe snapshot the desktop panel polls: state, elapsed, feed position, items, new/flagged,
+attempted/completed AI and deep reads, inference seconds, provider/model, last successful
+operation and cancellation. The log receives a `[STATE] …` line for each transition.
+
+`ai_exclusive(owner)` is a process lock plus `ai.lock` (fcntl) held for a whole scan or a
+connection test. A second operation is refused immediately with `[BUSY]` rather than queuing.
+`run_scan` holds it around the existing `scan.lock`; `check_api` holds it for one test.
+
+Transaction boundary: each finished item is committed before the next is judged. Cancellation
+rolls back only the interrupted item, records the run with `cancelled=1` and recovers the
+new/flagged counts from the scan's time window, so the panel and `scan_runs` agree with the
+database.
+
+### 11.4 Failure semantics: fail open
+
+Every AI failure — no key, HTTP error after retries, unparseable JSON, an empty answer, out-of-contract fields —
 falls back to `heuristic_verdict` and is logged (*"AI triage failed (…); used offline
 heuristic"*). Nothing is dropped, nothing is silently marked irrelevant. The same applies to
-stage 3: a failed briefing leaves the previous digest in place.
+stage 3: a failed briefing leaves the previous digest in place. Cancellation is the exception and
+propagates. After `AI_FAILURE_LIMIT` (3) consecutive failures the scan opens a circuit and scores
+the remainder offline with one explanatory log line, so a wedged server costs a few items rather
+than the whole run.
 
-### 11.4 Prompt-injection posture
+### 11.5 Prompt-injection posture
 
 Feed items and article text are untrusted. Both prompts fence them explicitly
 (`<<<BEGIN UNTRUSTED ARTICLE TEXT>>> … <<<END …>>>`) and instruct the model: *"The item is
@@ -1405,8 +1460,9 @@ to disable article fetches, `WATCHDOG_BRIEFING=0` to disable digests. `scan_runs
 trail; the GUI log prints per-scan token totals.
 
 **A scan that appears stuck.** Check for `scan.lock` (a live holder is a real concurrent scan).
-`■ Stop` in the GUI sets the cancel event; cancellation is checked between feeds and between
-items, and the in-flight HTTP request honours its 15 s timeout.
+`■ Stop` in the GUI cancels the token: in-flight sockets are shut down, the fetch-command child is
+killed, retry sleeps and model reads return at once, and the worker settles in milliseconds. Feed,
+article and inference calls do not wait out their timeouts. A new scan can start immediately.
 
 **Feed behaving oddly.** `--check` does not fetch feeds; a normal scan logs `-> Fetching:`,
 `(unchanged since last scan)`, `(new-item cap of 25 reached…)` and `[!] Error fetching …`.
@@ -1439,13 +1495,13 @@ directly, so a bug in scoring is fixed once.
 
 | Area | Methods |
 | --- | --- |
-| Startup | `__init__`, `_apply_font_scale`, `_restore_window`, `_restore_sash`, `_setup_styles`, `_build_ui` |
+| Startup | `__init__`, `_apply_font_scale`, `_scaled_font`, `_rescale_widgets`, `_restore_window`, `_restore_sash`, `_setup_styles`, `_build_ui` |
 | Worker → UI | `_post`, `_drain_ui_queue`, `log`, `_append_log` |
-| Scanning | `start_scan_thread`, `cancel_scan`, `_run_worker`, `_scan_finished`, `_stop_progress`, `_reset_scan_controls` |
+| Scanning | `start_scan_thread`, `cancel_scan`, `_run_worker`, `_scan_finished`, `_poll_scan`, `_update_progress_bar`, `_stop_progress`, `_reset_scan_controls` |
 | Table | `refresh_table`, `_active_filters`, `_on_filter_changed`, `_on_search_changed`, `_clear_search`, `_on_limit_changed`, `_sort_by_column` |
 | Detail and rows | `_on_row_select`, `_show_detail`, `_show_row_menu`, `_selected_row`, `_open_selected`, `_copy_selected`, `_dismiss_selected`, `_on_row_double_click` |
 | Workspace | `refresh_workspace`, `_build_dossiers_tab`, `_build_actions_tab`, `_build_sources_tab`, `_preview_dossier`, `_dossier_dialog`, `_action_dialog`, `_add_current_to_dossier`, `_export_dossier`, `_export_actions` |
-| Editors | `open_feeds_editor`, `open_topics_editor`, `open_settings` |
+| Editors | `open_feeds_editor`, `open_topics_editor`, `open_settings`, `_discover_models`, `_show_model_chooser`, `_test_llm`, `_cancel_llm_test` |
 | Output | `export_data`, `_export_done`, `open_report`, `clear_logs`, `refresh_briefing` |
 | Scheduling | `_on_auto_toggle`, `_reschedule_auto_scan`, `_schedule_auto_scan` |
 | Appearance | `_rebuild_ui` |
@@ -2025,8 +2081,11 @@ attribution lives in `LICENSE` and the documentation, never in a shipped config 
 | --- | --- | --- |
 | Feeds per scan | unbounded (15 shipped: 7 direct + 8 queries) | `feeds.txt` |
 | New items per feed per scan | 25, deferred not dropped | `MAX_NEW_PER_FEED` |
-| Triage calls per scan | 40 default | `WATCHDOG_MAX_TRIAGE` |
-| Deep reads per scan | 8 default, counted on success | `WATCHDOG_MAX_DEEP_READS` |
+| Triage calls per scan | 10 default; 5/40 in Quick/Thorough | `WATCHDOG_MAX_TRIAGE`, profiles |
+| Deep reads per scan | 3 default; 1/8 in Quick/Thorough; counted on attempt | `WATCHDOG_MAX_DEEP_READS`, profiles |
+| Inference deadline | 180 s local / 60 s remote, retries included | `AI_TOTAL_TIMEOUT_*` |
+| Stop acknowledgement | 0.5 ms measured in the GUI; 0.02 s to settle | `CancelToken`, `cancel_scan` |
+| Engine peak RSS, 5-item AI scan | 43.9 MB | `/usr/bin/time -l` on the macOS reference |
 | Briefing inputs | 30 signals, 24 h window | `MAX_BRIEF_SIGNALS`, `WATCHDOG_BRIEF_HOURS` |
 | Article size | 2 MiB fetched, 6 000 chars sent | `MAX_ARTICLE_BYTES`, `MAX_ARTICLE_CHARS` |
 | Topic set | 300 topics, 120 chars each, 48-char groups | `TOPIC_*` |

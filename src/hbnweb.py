@@ -333,7 +333,7 @@ def start_scan():
             return False
         SCAN.update(running=True, started=time.strftime("%Y-%m-%d %H:%M:%S"),
                     finished=None, new=0, flagged=0, deep=0, error=None,
-                    cancel=threading.Event(), log=collections.deque(maxlen=LOG_LINES))
+                    cancel=hbnscan.CancelToken(), log=collections.deque(maxlen=LOG_LINES))
         cancel = SCAN["cancel"]
 
     def worker():
@@ -391,7 +391,7 @@ def cancel_scan():
         cancel = SCAN.get("cancel")
     if cancel is None:
         return False
-    cancel.set()
+    cancel.cancel("stop requested")
     _log("[CANCEL] Cancellation requested.")
     return True
 

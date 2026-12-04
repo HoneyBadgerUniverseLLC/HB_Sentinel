@@ -34,6 +34,27 @@ class PaletteTest(unittest.TestCase):
             for key in required:
                 self.assertRegex(theme[key], r"^#[0-9A-Fa-f]{6}$", f"{name}.{key}")
 
+    @staticmethod
+    def _contrast(foreground, background):
+        def luminance(value):
+            channels = [int(value.lstrip("#")[index:index + 2], 16) / 255
+                        for index in (0, 2, 4)]
+            linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+                      for c in channels]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        lighter, darker = sorted((luminance(foreground), luminance(background)),
+                                 reverse=True)
+        return (lighter + 0.05) / (darker + 0.05)
+
+    def test_text_roles_reach_wcag_aa_on_the_surfaces_they_are_used_on(self):
+        classic = hbtheme.palette("classic")
+        for role in ("accent_text", "green_text", "red_text"):
+            for surface in ("bg_panel", "bg_accent", "bg_main", "bg_select"):
+                with self.subTest(role=role, surface=surface):
+                    self.assertGreaterEqual(
+                        self._contrast(classic[role], classic[surface]), 4.5,
+                        f"classic.{role} on {surface} is below 4.5:1")
+
     def test_an_unknown_theme_falls_back_to_the_house_style(self):
         self.assertEqual(hbtheme.palette("no-such-theme"), hbtheme.palette(hbtheme.DEFAULT_THEME))
 

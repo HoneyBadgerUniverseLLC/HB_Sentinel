@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased — 2026-12-03
+
+Runtime recovery for scans and local inference. No schema or data-format change; existing
+databases, `.env`, feeds, topics and profiles are untouched.
+
+- **Stop is a real cancellation.** A scan owns a `CancelToken` shared by the feed, article,
+  triage, deep-read, briefing and retry layers. Cancelling shuts down in-flight sockets, kills an
+  external fetch-command child, interrupts backoff, and raises through every wait. Items already
+  judged stay committed; the interrupted item rolls back; the run is recorded `cancelled`; a new
+  scan starts without restarting the GUI. Measured: 0.5 ms to acknowledge, 0.02 s to settle.
+- **Lifecycle states and a live panel.** `STARTING`, `FETCHING`, `TRIAGING`, `DEEP_READING`,
+  `GENERATING_BRIEFING`, `CANCELLING`, `CANCELLED`, `COMPLETED`, `FAILED` drive both the status
+  badge and a three-line panel (feed position, items/new/flagged, AI and deep-read attempts,
+  inference time, last successful operation, current headline).
+- **Scans and connection tests are exclusive.** A process lock plus `ai.lock` refuses a second
+  operation immediately (`[BUSY]`) instead of letting a test compete with a scan. A test is
+  cancellable and no longer writes `.env` before it succeeds.
+- **Local Ollama is spoken to natively.** `/v1/chat/completions` ignores `think:false`; on the
+  reference `qwen3.5:9b` that produced empty content and a retry loop to the 180 s deadline.
+  Loopback port 11434 now uses `/api/chat` with `think:false` and JSON mode: 3–4 s per triage.
+  Installed models are listed by a **Models…** picker.
+- **Bounded inference.** Total deadlines (180 s local, 60 s remote), attempt-counted deep-read
+  budgets, a three-failure circuit that scores the rest offline, and Quick/Balanced/Thorough/
+  Offline profiles visible in the status strip.
+- **HB Classic accessibility.** Font scaling now works on macOS (Tk ignored `tk scaling` for
+  point fonts), tested at 100/125/140/150%; the settings dialog scrolls at 150% instead of
+  clipping; the signal table has a horizontal scrollbar; the toolbar keeps Run/Stop visible with
+  secondary actions under **More ▾**.
+- **Documentation and evidence.** README, technical reference, user manual and instructions
+  describe the new contract; the measured results and limitations are recorded in
+  `docs/engineering-prompts/13-runtime-recovery-evidence.md`.
+
 ## 1.2.0 — 2026-12-01
 
 Story grouping now catches a republished wire story even when each outlet writes its own summary,

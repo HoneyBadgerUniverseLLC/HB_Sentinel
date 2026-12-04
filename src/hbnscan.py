@@ -48,14 +48,17 @@ from html.parser import HTMLParser
 from xml.sax.saxutils import escape
 from pathlib import Path
 from urllib.parse import quote_plus, urlencode, urlparse, urlsplit
-
-from dotenv import dotenv_values, load_dotenv
+from dotenv.main import dotenv_values, load_dotenv
 
 import hbnet
 import hbrecords
 import hbsimilar
 import hbtheme
 from hbversion import VERSION
+
+# Front ends create one token per scan/test; the engine and network layer share the type.
+CancelToken = hbnet.CancelToken
+Cancelled = hbnet.Cancelled
 
 __version__ = VERSION
 
@@ -153,16 +156,33 @@ GOOGLE_BATCHEXECUTE_MAX_BYTES = 2 * 1024 * 1024
 MAX_ARTICLE_BYTES = 2 * 1024 * 1024
 MAX_ARTICLE_CHARS = 6000
 MAX_NEW_PER_FEED = 25
-MAX_DEEP_READS = 8
+MAX_DEEP_READS = 3  # Balanced profile; Thorough raises this to 8 in .env
 MAX_BRIEF_SIGNALS = 30
 FETCH_TIMEOUT = 15
 AI_TIMEOUT = 25
 AI_LOCAL_TIMEOUT = 120  # Local inference can take longer than hosted APIs.
 AI_MAX_ATTEMPTS = 3
 AI_MAX_RETRY_DELAY = 20.0
+# A retry budget is not a deadline: three retries of a 120s request could hold a scan for
+# six minutes. These cap the whole call, retries included, so Stop is not the only exit.
+AI_TOTAL_TIMEOUT_LOCAL = 180.0
+AI_TOTAL_TIMEOUT_REMOTE = 60.0
+# Consecutive failures after which the rest of the scan scores offline. A wedged server should
+# cost a few items, not every item.
+AI_FAILURE_LIMIT = 3
 AI_MAX_TOKENS_CEILING = 8000
 AI_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 RETENTION_DAYS = 90
+
+# Named workload profiles exposed by every front end. They map onto the same .env budgets,
+# so choosing one in the GUI is the same configuration a CLI deployment can set by hand.
+PERFORMANCE_PROFILES = {
+    "Quick (5/1)": {"triage": 5, "deep": 1, "briefing": True},
+    "Balanced (10/3)": {"triage": 10, "deep": 3, "briefing": True},
+    "Thorough (40/8)": {"triage": 40, "deep": 8, "briefing": True},
+    "Offline (0/0)": {"triage": 0, "deep": 0, "briefing": False},
+}
+DEFAULT_PERFORMANCE_PROFILE = "Balanced (10/3)"
 
 # Topic limits are shared by the profile defaults, topics.txt and the GUI editors, so
 # they are declared before DEFAULT_PROFILE and its normalisers.
@@ -178,6 +198,7 @@ def _topic_line(raw):
 
 
 AI_TRIAGE_MAX_TOKENS = 320
+AI_TEST_MAX_TOKENS = 192
 AI_DEEP_MAX_TOKENS = 700
 AI_BRIEF_MAX_TOKENS = 2000
 
@@ -372,6 +393,204 @@ SOURCE_LAYERS = ("watchlist", "topic", "heuristic", "model")
 # starts here so a future state cannot be honoured in five places and forgotten in a sixth.
 VISIBLE_SQL = "flagged = 1 AND dismissed = 0"
 
+# One vocabulary for the scan lifecycle, shared by the engine, the desktop front end and the
+# log. A state is what the user is told; the stages below are the only values that may appear.
+SCAN_IDLE = "IDLE"
+SCAN_STARTING = "STARTING"
+SCAN_FETCHING = "FETCHING"
+SCAN_TRIAGING = "TRIAGING"
+SCAN_DEEP_READING = "DEEP_READING"
+SCAN_GENERATING_BRIEFING = "GENERATING_BRIEFING"
+SCAN_CANCELLING = "CANCELLING"
+SCAN_CANCELLED = "CANCELLED"
+SCAN_COMPLETED = "COMPLETED"
+SCAN_FAILED = "FAILED"
+SCAN_STATES = (
+    SCAN_IDLE, SCAN_STARTING, SCAN_FETCHING, SCAN_TRIAGING, SCAN_DEEP_READING,
+    SCAN_GENERATING_BRIEFING, SCAN_CANCELLING, SCAN_CANCELLED, SCAN_COMPLETED, SCAN_FAILED,
+)
+SCAN_TERMINAL_STATES = frozenset({SCAN_CANCELLED, SCAN_COMPLETED, SCAN_FAILED})
+
+
+class ScanProgress:
+    """Thread-safe, pollable view of the running scan for a desktop status panel.
+
+    The engine writes; a front end reads snapshots. Keeping it out of the log text means the
+    panel can show elapsed time and counters without parsing prose, and a second front end
+    (the TUI or web app) can ignore it entirely.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        status = ai_status()
+        self.state = SCAN_IDLE
+        self.detail = ""
+        self.started_at = None
+        self.finished_at = None
+        self.feed_index = 0
+        self.feed_total = 0
+        self.current_feed = ""
+        self.current_headline = ""
+        self.articles = 0
+        self.new = 0
+        self.flagged = 0
+        self.skipped = 0
+        self.ai_attempts = 0
+        self.ai_completed = 0
+        self.deep_attempts = 0
+        self.deep_completed = 0
+        self.inference_started = None
+        self.inference_seconds = 0.0
+        self.provider = status["mode"]
+        self.model = status["model"]
+        self.endpoint = status["endpoint"]
+        self.last_ok = ""
+        self.cancel_requested = False
+        self.error = ""
+
+    def _set(self, **fields):
+        with self._lock:
+            for key, value in fields.items():
+                setattr(self, key, value)
+
+    def set_state(self, state, detail=""):
+        if state not in SCAN_STATES:
+            raise ValueError(f"unknown scan state {state!r}")
+        now = datetime.now().isoformat(timespec="seconds")
+        updates = {"state": state, "detail": detail}
+        if state == SCAN_STARTING:
+            updates.update(started_at=now, finished_at=None, error="")
+        if state in (SCAN_CANCELLED, SCAN_COMPLETED, SCAN_FAILED):
+            updates["finished_at"] = now
+        self._set(**updates)
+
+    def feed_started(self, index, total, url):
+        self._set(feed_index=index, feed_total=total, current_feed=url,
+                  current_headline="", state=SCAN_FETCHING)
+
+    def headline(self, title):
+        self._set(current_headline=title)
+
+    def counts(self, **totals):
+        self._set(**totals)
+
+    def article(self):
+        with self._lock:
+            self.articles += 1
+
+    def signal_stored(self, flagged):
+        with self._lock:
+            self.new += 1
+            if flagged:
+                self.flagged += 1
+
+    def ai_started(self):
+        with self._lock:
+            self.ai_attempts += 1
+            self.inference_started = time.monotonic()
+            self.state = SCAN_TRIAGING
+
+    def ai_finished(self, ok):
+        with self._lock:
+            if self.inference_started is not None:
+                self.inference_seconds += time.monotonic() - self.inference_started
+                self.inference_started = None
+            if ok:
+                self.ai_completed += 1
+                self.last_ok = f"AI call completed ({self.ai_completed})"
+
+    def deep_attempted(self):
+        with self._lock:
+            self.deep_attempts += 1
+
+    def deep_started(self):
+        with self._lock:
+            self.inference_started = time.monotonic()
+            self.state = SCAN_DEEP_READING
+
+    def deep_finished(self, ok):
+        with self._lock:
+            if self.inference_started is not None:
+                self.inference_seconds += time.monotonic() - self.inference_started
+                self.inference_started = None
+            if ok:
+                self.deep_completed += 1
+                self.last_ok = f"deep read completed ({self.deep_completed})"
+
+    def note_ok(self, text):
+        self._set(last_ok=text)
+
+    def cancel(self):
+        self._set(cancel_requested=True)
+
+    def snapshot(self):
+        """A plain dict; computed elapsed values are derived from the monotonic clock."""
+        with self._lock:
+            values = {key: getattr(self, key) for key in (
+                "state", "detail", "started_at", "finished_at", "feed_index", "feed_total",
+                "current_feed", "current_headline", "articles", "new", "flagged", "skipped",
+                "ai_attempts", "ai_completed", "deep_attempts", "deep_completed",
+                "inference_seconds", "provider", "model", "endpoint", "last_ok",
+                "cancel_requested", "error")}
+            values["inference_active"] = self.inference_started is not None
+            if self.inference_started is not None:
+                values["inference_seconds"] += time.monotonic() - self.inference_started
+        return values
+
+
+def _emit_state(log_callback, progress, state, detail=""):
+    if progress is not None:
+        progress.set_state(state, detail)
+    log_callback(f"[STATE] {state}" + (f" | {detail}" if detail else ""))
+
+
+# The inference gate: a scan and a connection test both drive the same model server, and a
+# test that competes with a scan makes both look broken. The lock is per process; the file
+# lock keeps two processes (GUI and CLI) from doing the same.
+_AI_GATE = threading.Lock()
+_AI_STATE_LOCK = threading.Lock()
+_AI_GATE_OWNER = {"owner": ""}
+
+
+def ai_owner():
+    """Who currently holds the inference gate, or "" when it is free."""
+    with _AI_STATE_LOCK:
+        return _AI_GATE_OWNER["owner"]
+
+
+def ai_busy():
+    return bool(ai_owner())
+
+
+@contextmanager
+def ai_exclusive(owner, wait=False):
+    """Hold the inference gate for one scan or connection test.
+
+    Yields True when acquired. With `wait=False` a busy gate is reported immediately, which
+    is what the GUI needs: pressing Test during a scan must say so, not queue silently.
+    """
+    acquired = _AI_GATE.acquire(timeout=5.0) if wait else _AI_GATE.acquire(blocking=False)
+    file_lock = None
+    if acquired:
+        file_lock = acquire_lock(HOME_DIR / "ai.lock")
+        if file_lock is None:
+            _AI_GATE.release()
+            acquired = False
+        else:
+            with _AI_STATE_LOCK:
+                _AI_GATE_OWNER["owner"] = owner
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with _AI_STATE_LOCK:
+                _AI_GATE_OWNER["owner"] = ""
+            try:
+                file_lock.close()
+            finally:
+                _AI_GATE.release()
+
+
 
 class FeedError(Exception):
     """Raised when a feed cannot be fetched or parsed safely."""
@@ -424,7 +643,7 @@ def _env_flag(name, default=True):
 DEEP_READ_ENABLED = _env_flag("WATCHDOG_DEEP_READ", True)
 BRIEFING_ENABLED = _env_flag("WATCHDOG_BRIEFING", True)
 DEEP_READ_BUDGET = _env_int("WATCHDOG_MAX_DEEP_READS", MAX_DEEP_READS)
-TRIAGE_BUDGET = _env_int("WATCHDOG_MAX_TRIAGE", 40)
+TRIAGE_BUDGET = _env_int("WATCHDOG_MAX_TRIAGE", 10)
 BRIEF_WINDOW_HOURS = _env_int("WATCHDOG_BRIEF_HOURS", 24)
 
 # Optional external fetcher for publishers that block the built-in client. The command runs
@@ -470,7 +689,7 @@ def reload_env_limits():
     DEEP_READ_ENABLED = as_flag("WATCHDOG_DEEP_READ", True)
     BRIEFING_ENABLED = as_flag("WATCHDOG_BRIEFING", True)
     DEEP_READ_BUDGET = as_int("WATCHDOG_MAX_DEEP_READS", MAX_DEEP_READS)
-    TRIAGE_BUDGET = as_int("WATCHDOG_MAX_TRIAGE", 40)
+    TRIAGE_BUDGET = as_int("WATCHDOG_MAX_TRIAGE", 10)
     BRIEF_WINDOW_HOURS = as_int("WATCHDOG_BRIEF_HOURS", 24)
     FETCH_CMD = str(env.get("WATCHDOG_FETCH_CMD", "")).strip()
     FETCH_CMD_TIMEOUT = as_int("WATCHDOG_FETCH_CMD_TIMEOUT", 30)
@@ -488,6 +707,30 @@ def reload_env_limits():
         "max_triage": TRIAGE_BUDGET,
         "brief_hours": BRIEF_WINDOW_HOURS,
     }
+
+
+def performance_profile():
+    """The named workload profile matching the current budgets, or 'Custom (n/n)'."""
+    for name, profile in PERFORMANCE_PROFILES.items():
+        if (profile["triage"] == TRIAGE_BUDGET
+                and profile["deep"] == DEEP_READ_BUDGET
+                and bool(profile["briefing"]) == bool(BRIEFING_ENABLED)):
+            return name
+    return f"Custom ({TRIAGE_BUDGET}/{DEEP_READ_BUDGET})"
+
+
+def apply_performance_profile(name):
+    """Persist a named workload profile to .env and apply it without a restart."""
+    if name not in PERFORMANCE_PROFILES:
+        raise ValueError(f"unknown performance profile {name!r}")
+    profile = PERFORMANCE_PROFILES[name]
+    update_env_file(
+        WATCHDOG_MAX_TRIAGE=str(profile["triage"]),
+        WATCHDOG_MAX_DEEP_READS=str(profile["deep"]),
+        WATCHDOG_DEEP_READ="1" if profile["deep"] else "0",
+        WATCHDOG_BRIEFING="1" if profile["briefing"] else "0",
+    )
+    return reload_env_limits()
 
 # A deep read may only discard a screened signal when the model is reasonably
 # sure; a truncated or paywalled article must not silently clear the flag.
@@ -578,6 +821,10 @@ def reset_usage():
 
 def _record_usage(data):
     usage = data.get("usage") or {}
+    if not usage and ("prompt_eval_count" in data or "eval_count" in data):
+        # Ollama's native /api/chat reports the same counters under its own names.
+        usage = {"prompt_tokens": data.get("prompt_eval_count"),
+                 "completion_tokens": data.get("eval_count")}
     USAGE["calls"] += 1
     USAGE["prompt_tokens"] += int(usage.get("prompt_tokens") or 0)
     USAGE["completion_tokens"] += int(usage.get("completion_tokens") or 0)
@@ -657,6 +904,11 @@ def ai_status(base_url=None, api_key=None, model=None):
 def deepseek_configured():
     """True when the AI stages can run: a local server, or a remote one with a real key."""
     return ai_status()["mode"] in (AI_MODE_LOCAL, AI_MODE_REMOTE)
+
+
+def _cancel_kwargs(cancel):
+    """Only pass `cancel` when a token exists, so test doubles keep their old signatures."""
+    return {} if cancel is None else {"cancel": cancel}
 
 
 def _now_hms():
@@ -1935,14 +2187,15 @@ def _decode_google_legacy(article_id):
     return found[0].decode("utf-8", "replace") if found else ""
 
 
-def _decode_google_batchexecute(article_id, timeout=FETCH_TIMEOUT):
+def _decode_google_batchexecute(article_id, timeout=FETCH_TIMEOUT, cancel=None):
     """Resolve a modern opaque Google News id to its publisher URL."""
     article_url = "https://news.google.com/rss/articles/" + article_id
     headers = {"User-Agent": GOOGLE_UA, "Accept": "text/html,application/xhtml+xml"}
     with hbnet.open_url(article_url, hbnet.PURPOSE_AGGREGATOR, timeout=timeout,
-                        headers=headers) as resp:
+                        headers=headers, cancel=cancel) as resp:
         page = hbnet.read_capped(
-            resp, GOOGLE_BATCHEXECUTE_MAX_BYTES).decode("utf-8", errors="replace")
+            resp, GOOGLE_BATCHEXECUTE_MAX_BYTES, cancel=cancel).decode(
+                "utf-8", errors="replace")
     signature = re.search(r'data-n-a-sg="([^"]+)"', page)
     stamp = re.search(r'data-n-a-ts="([^"]+)"', page)
     if not (signature and stamp):
@@ -1956,17 +2209,18 @@ def _decode_google_batchexecute(article_id, timeout=FETCH_TIMEOUT):
     body = urlencode({"f.req": json.dumps(envelope)}).encode("utf-8")
     with hbnet.open_url(
             GOOGLE_BATCHEXECUTE, hbnet.PURPOSE_AGGREGATOR, timeout=timeout, data=body,
-            method="POST",
+            method="POST", cancel=cancel,
             headers={"User-Agent": GOOGLE_UA,
                      "Content-Type": "application/x-www-form-urlencoded"}) as resp:
         reply = hbnet.read_capped(
-            resp, GOOGLE_BATCHEXECUTE_MAX_BYTES).decode("utf-8", errors="replace")
+            resp, GOOGLE_BATCHEXECUTE_MAX_BYTES, cancel=cancel).decode(
+                "utf-8", errors="replace")
     match = (re.search(r'garturlres\\",\\"(.*?)\\"', reply)
              or re.search(r'garturlres","(.*?)"', reply))
     return match.group(1).replace("\\/", "/") if match else ""
 
 
-def resolve_aggregator_link(link, cache=None):
+def resolve_aggregator_link(link, cache=None, cancel=None):
     """Return the publisher URL behind an aggregator link, or "" when unresolvable.
 
     Results (including failures) are cached in the meta table so a 600 KB
@@ -1979,6 +2233,8 @@ def resolve_aggregator_link(link, cache=None):
     if not article_id:
         return ""
     cache_key = "gnurl:" + article_id
+    if cancel is not None:
+        hbnet.ensure_cancel(cancel).check()
     if cache is None:
         cache = _aggregator_cache()
     if cache_key in cache:
@@ -1990,8 +2246,12 @@ def resolve_aggregator_link(link, cache=None):
         pass  # legacy format unavailable; fall through to batchexecute
     if not resolved:
         try:
-            resolved = _decode_google_batchexecute(article_id)
-        except Exception:                                      # noqa: BLE001
+            resolved = _decode_google_batchexecute(article_id, cancel=cancel)
+        except hbnet.Cancelled:
+            raise
+        except Exception as exc:                               # noqa: BLE001
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
             pass  # unresolvable (offline, blocked, or new format)
     resolved = safe_link(resolved)
     cache[cache_key] = resolved
@@ -3275,10 +3535,10 @@ def load_feeds():
     return feeds
 
 
-def _read_capped(resp, limit=MAX_FEED_BYTES):
+def _read_capped(resp, limit=MAX_FEED_BYTES, cancel=None):
     """Bounded read, kept as the engine's name for `hbnet.read_capped`."""
     try:
-        return hbnet.read_capped(resp, limit)
+        return hbnet.read_capped(resp, limit, cancel=cancel)
     except hbnet.NetworkError as exc:
         raise FeedError(str(exc)) from None
 
@@ -3365,7 +3625,7 @@ def _parse_foreign_entry(entry):
     }
 
 
-def fetch_feed(url, etag=None, last_modified=None, timeout=FETCH_TIMEOUT):
+def fetch_feed(url, etag=None, last_modified=None, timeout=FETCH_TIMEOUT, cancel=None):
     """Fetch and parse a feed, honouring conditional-GET validators."""
     headers = {"User-Agent": USER_AGENT, "Accept": FEED_ACCEPT,
                # No decompression is performed, so do not invite a compressed bomb.
@@ -3377,13 +3637,15 @@ def fetch_feed(url, etag=None, last_modified=None, timeout=FETCH_TIMEOUT):
 
     try:
         with hbnet.open_url(url, hbnet.PURPOSE_FEED, timeout=timeout,
-                            headers=headers) as resp:
-            raw = _read_capped(resp)
+                            headers=headers, cancel=cancel) as resp:
+            raw = _read_capped(resp, cancel=cancel)
             new_etag = resp.headers.get("ETag")
             new_last_modified = resp.headers.get("Last-Modified")
     except urllib.error.HTTPError as exc:
         if exc.code == 304:
+            exc.close()
             raise FeedNotModified(url) from None
+        exc.close()
         raise
 
     return _parse_feed(raw, url), new_etag, new_last_modified
@@ -3491,13 +3753,16 @@ def _drain_stderr(proc, sink, cap=8192):
             pass
 
 
-def _run_fetch_command(url):
+def _run_fetch_command(url, cancel=None):
     """Fetch `url` through WATCHDOG_FETCH_CMD and return its raw output.
 
     The command is split with `shlex` and executed without a shell. `{url}` is replaced inside
     an argument when present; otherwise the URL is written to stdin. That keeps untrusted URL
     text out of any shell grammar, which is the whole point of not using `shell=True`.
     """
+    token = hbnet.ensure_cancel(cancel) if cancel is not None else None
+    if token is not None:
+        token.check()
     if not FETCH_CMD:
         raise FeedError("WATCHDOG_FETCH_CMD is not configured")
     argv = shlex.split(FETCH_CMD)
@@ -3531,6 +3796,11 @@ def _run_fetch_command(url):
     watchdog = threading.Timer(limit, _expire)
     watchdog.daemon = True
     watchdog.start()
+    unregister = None
+    if token is not None:
+        # Cancelling kills the child; that closes stdout, so the bounded read below returns
+        # instead of waiting out the fetch-command timeout.
+        unregister = token.add_callback(_expire)
     stderr_tail = []
     drain = None
     try:
@@ -3547,6 +3817,9 @@ def _run_fetch_command(url):
         collected = []
         total = 0
         while True:
+            if token is not None and token.cancelled:
+                _expire()
+                break
             chunk = proc.stdout.read(65536)
             if not chunk:
                 break
@@ -3563,12 +3836,16 @@ def _run_fetch_command(url):
                 f"WATCHDOG_FETCH_CMD timed out after {limit}s") from None
     finally:
         watchdog.cancel()
+        if unregister is not None:
+            unregister()
         try:
             proc.stdout.close()
         except OSError:
             pass
         if drain is not None:
             drain.join(timeout=1.0)
+    if token is not None and token.cancelled:
+        raise hbnet.Cancelled(token.reason or "cancelled")
     if timed_out.is_set() and proc.returncode != 0:
         raise FeedError(f"WATCHDOG_FETCH_CMD timed out after {limit}s")
     if proc.returncode != 0:
@@ -3581,16 +3858,19 @@ def _run_fetch_command(url):
     return raw
 
 
-def fetch_article(url, timeout=FETCH_TIMEOUT, log_callback=None):
+def fetch_article(url, timeout=FETCH_TIMEOUT, log_callback=None, cancel=None):
     """Fetch a linked page (or filing) and return readable text (``""`` when unusable).
 
     Order: the built-in HTTP client first; on 401/403 — or on any failure when
     `WATCHDOG_FETCH_CMD_ALWAYS` is set — the optional external fetcher; then extraction, with
     PDFs handed to the host's `pdftotext`.
     """
+    token = hbnet.ensure_cancel(cancel) if cancel is not None else None
+    if token is not None:
+        token.check()
     url = safe_link(url)
     if url and is_aggregator_link(url):
-        url = resolve_aggregator_link(url)
+        url = resolve_aggregator_link(url, cancel=cancel)
     if not url:
         return ""
     # A link taken from feed content is untrusted input: it may only reach the public
@@ -3598,17 +3878,19 @@ def fetch_article(url, timeout=FETCH_TIMEOUT, log_callback=None):
     try:
         with hbnet.open_url(url, hbnet.PURPOSE_ARTICLE, timeout=timeout,
                             headers={"User-Agent": USER_AGENT, "Accept": ARTICLE_ACCEPT,
-                                     "Accept-Encoding": "identity"}) as resp:
+                                     "Accept-Encoding": "identity"},
+                            cancel=cancel) as resp:
             content_type = (resp.headers.get("Content-Type") or "").lower()
             charset = resp.headers.get_content_charset() or "utf-8"
-            raw = _read_capped(resp, MAX_ARTICLE_BYTES)
+            raw = _read_capped(resp, MAX_ARTICLE_BYTES, cancel=cancel)
     except urllib.error.HTTPError as exc:
         blocked = exc.code in (401, 403)
+        exc.close()
         if not FETCH_CMD or not (blocked or FETCH_CMD_ALWAYS):
             raise
         if log_callback:
             log_callback(f"     [HOOK] HTTP {exc.code}; retrying through WATCHDOG_FETCH_CMD")
-        raw = _run_fetch_command(url)
+        raw = _run_fetch_command(url, cancel=cancel)
         if log_callback:
             log_callback(f"     [HOOK] fetched {len(raw)} byte(s)")
         return _extract_article(raw, url, "", "utf-8", log_callback)
@@ -3618,7 +3900,7 @@ def fetch_article(url, timeout=FETCH_TIMEOUT, log_callback=None):
         if log_callback:
             log_callback(f"     [HOOK] network error ({exc.reason}); retrying through "
                          "WATCHDOG_FETCH_CMD")
-        raw = _run_fetch_command(url)
+        raw = _run_fetch_command(url, cancel=cancel)
         return _extract_article(raw, url, "", "utf-8", log_callback)
     return _extract_article(raw, url, content_type, charset, log_callback)
 
@@ -3722,13 +4004,89 @@ def _normalise_verdict(parsed):
 RETRYABLE_STATUS = (408, 429, 500, 502, 503, 504)
 
 
-def _chat_payload(system_prompt, user_prompt, max_tokens, temperature, json_mode):
+def _ollama_native_endpoint(endpoint=None):
+    """Ollama's native chat URL for a configured local OpenAI-compatible endpoint.
+
+    Ollama's `/v1/chat/completions` accepts `think` and silently ignores it: Qwen spends the
+    whole output budget on reasoning and returns empty content with finish_reason=length.
+    `/api/chat` honours `think: false`, so a local 11434 endpoint is spoken to natively.
+    Remote endpoints and other local servers keep the OpenAI-compatible path.
+    """
+    text = (endpoint if endpoint is not None else LLM_BASE_URL).strip()
+    parts = urlsplit(text)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    if not hbnet.refers_to_local(parts.hostname):
+        return ""
+    if parts.path.rstrip("/").endswith("/api/chat"):
+        return parts.geturl()
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return ""
+    if port != 11434:
+        return ""
+    return f"{parts.scheme}://{parts.netloc}/api/chat"
+
+
+def _ollama_root(endpoint=None):
+    """The server root behind a local Ollama chat endpoint, or "" when it is not Ollama."""
+    native = _ollama_native_endpoint(endpoint)
+    if not native:
+        return ""
+    parts = urlsplit(native)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def list_local_models(base_url=None, timeout=3.0, cancel=None):
+    """Installed Ollama models, for a selector. Returns [] when the list is unavailable.
+
+    This is a metadata GET, not an inference call: it does not touch the inference gate and
+    it is bounded by a short timeout so a wedged server cannot stall the settings dialog.
+    """
+    root = _ollama_root(base_url)
+    if not root:
+        return []
+    try:
+        with hbnet.open_url(root + "/api/tags", hbnet.PURPOSE_AI, timeout=timeout,
+                            headers={"User-Agent": USER_AGENT},
+                            **_cancel_kwargs(cancel)) as resp:
+            data = json.loads(hbnet.read_capped(
+                resp, 1024 * 1024, **_cancel_kwargs(cancel)).decode("utf-8"))
+    except hbnet.Cancelled:
+        raise
+    except Exception:                                          # noqa: BLE001
+        return []
+    names = []
+    for model in data.get("models") or []:
+        name = model.get("name") or model.get("model")
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def _chat_payload(system_prompt, user_prompt, max_tokens, temperature, json_mode,
+                  model=None, native=False):
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    if native:
+        payload = {
+            "model": model or LLM_MODEL,
+            "messages": messages,
+            "stream": False,
+            # Qwen reasoning shares the output budget with the JSON verdict; this turns it
+            # off at the provider instead of asking for more tokens.
+            "think": False,
+            "options": {"temperature": temperature, "num_predict": max_tokens},
+        }
+        if json_mode:
+            payload["format"] = "json"
+        return json.dumps(payload).encode("utf-8")
     payload = {
-        "model": LLM_MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
+        "model": model or LLM_MODEL,
+        "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
@@ -3737,18 +4095,34 @@ def _chat_payload(system_prompt, user_prompt, max_tokens, temperature, json_mode
     return json.dumps(payload).encode("utf-8")
 
 
-def _call_deepseek(system_prompt, user_prompt, max_tokens, temperature=0.2, api_key=None):
-    """JSON-mode chat completion against any OpenAI-compatible endpoint.
+def _call_deepseek(system_prompt, user_prompt, max_tokens, temperature=0.2, api_key=None,
+                   cancel=None, endpoint=None, model=None, _deadline=None, _expand=True):
+    """JSON-mode chat completion against a local or OpenAI-compatible endpoint.
 
-    Handles the three failure modes seen in practice: transient upstream errors are
-    retried with backoff; a provider that rejects `response_format` is retried without
-    it; and an answer cut off at the token cap is re-asked with a larger budget.
+    Handles the failure modes seen in practice: transient upstream errors are retried with
+    an interruptible backoff; a provider that rejects JSON mode is retried without it; and
+    an answer cut off at the token cap is re-asked with a larger budget. The whole call,
+    retries included, is bounded by a total deadline and can be cancelled at any point.
     """
+    token = hbnet.ensure_cancel(cancel) if cancel is not None else None
     key = llm_api_key(api_key)
+    url = (endpoint if endpoint is not None else LLM_BASE_URL).strip()
+    native_url = _ollama_native_endpoint(url)
+    target = native_url or url
+    local = ai_status(base_url=url, model=model, api_key=key)["mode"] == AI_MODE_LOCAL
+    max_tokens = max(1, min(int(max_tokens), AI_MAX_TOKENS_CEILING))
+    if _deadline is None:
+        budget = AI_TOTAL_TIMEOUT_LOCAL if local else AI_TOTAL_TIMEOUT_REMOTE
+        _deadline = time.monotonic() + budget
     json_mode = True
     attempt = 0
     while True:
         attempt += 1
+        if token is not None:
+            token.check()
+        remaining = _deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("AI deadline exceeded")
         headers = {
             "Content-Type": "application/json",
             "User-Agent": USER_AGENT,
@@ -3756,35 +4130,71 @@ def _call_deepseek(system_prompt, user_prompt, max_tokens, temperature=0.2, api_
         if key:
             headers["Authorization"] = "Bearer " + key
         try:
-            with hbnet.open_url(LLM_BASE_URL, hbnet.PURPOSE_AI,
-                                timeout=AI_LOCAL_TIMEOUT if ai_status()["mode"] == AI_MODE_LOCAL else AI_TIMEOUT,
-                                headers=headers, method="POST",
-                                data=_chat_payload(system_prompt, user_prompt, max_tokens,
-                                                   temperature, json_mode)) as resp:
-                data = json.loads(_read_capped(resp, AI_MAX_RESPONSE_BYTES)
-                                  .decode("utf-8"))
+            with hbnet.open_url(
+                    target, hbnet.PURPOSE_AI,
+                    timeout=min(AI_LOCAL_TIMEOUT if local else AI_TIMEOUT, remaining),
+                    headers=headers, method="POST", cancel=cancel,
+                    data=_chat_payload(system_prompt, user_prompt, max_tokens,
+                                       temperature, json_mode, model=model,
+                                       native=bool(native_url))) as resp:
+                data = json.loads(_read_capped(resp, AI_MAX_RESPONSE_BYTES,
+                                               cancel=cancel).decode("utf-8"))
             break
+        except hbnet.Cancelled:
+            raise
         except urllib.error.HTTPError as exc:
+            exc.close()
             if exc.code == 400 and json_mode:
-                # Some compatible servers reject response_format outright.
+                # Some compatible servers reject JSON mode outright.
                 json_mode = False
                 continue
             if exc.code not in RETRYABLE_STATUS or attempt >= AI_MAX_ATTEMPTS:
                 raise
-            time.sleep(_retry_delay(exc, attempt))
+            delay = _retry_delay(exc, attempt)
+            if token is not None:
+                if token.sleep(delay):
+                    raise hbnet.Cancelled(token.reason or "cancelled")
+            else:
+                time.sleep(delay)
         except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if token is not None and token.cancelled:
+                raise hbnet.Cancelled(token.reason or "cancelled") from None
             if attempt >= AI_MAX_ATTEMPTS:
                 raise
-            time.sleep(_retry_delay(None, attempt))
+            delay = _retry_delay(None, attempt)
+            if token is not None:
+                if token.sleep(delay):
+                    raise hbnet.Cancelled(token.reason or "cancelled")
+            else:
+                time.sleep(delay)
 
     _record_usage(data)
+    if native_url:
+        content = (data.get("message") or {}).get("content") or ""
+        if (data.get("done_reason") == "length" and max_tokens < AI_MAX_TOKENS_CEILING
+                and _expand):
+            return _call_deepseek(system_prompt, user_prompt,
+                                  min(max_tokens * 2, AI_MAX_TOKENS_CEILING),
+                                  temperature, key, cancel=cancel, endpoint=url,
+                                  model=model, _deadline=_deadline)
+        if not content.strip():
+            # A reasoning model that exhausted the budget returns empty content, not an
+            # answer. Treating that as "{}" would silently clear the verdict.
+            raise ValueError("model returned no answer within the token budget")
+        return _extract_json(content)
+
     choice = (data.get("choices") or [{}])[0]
-    if choice.get("finish_reason") == "length" and max_tokens < AI_MAX_TOKENS_CEILING:
+    if (choice.get("finish_reason") == "length" and max_tokens < AI_MAX_TOKENS_CEILING
+            and _expand):
         return _call_deepseek(system_prompt, user_prompt,
                               min(max_tokens * 2, AI_MAX_TOKENS_CEILING),
-                              temperature, key)
+                              temperature, key, cancel=cancel, endpoint=url,
+                              model=model, _deadline=_deadline)
     message = (choice.get("message") or {})
-    return _extract_json(message.get("content") or "{}")
+    content = message.get("content") or ""
+    if not content.strip():
+        raise ValueError("model returned no answer within the token budget")
+    return _extract_json(content)
 
 
 def _has(text, phrase):
@@ -3985,24 +4395,35 @@ def _apply_watchlist(verdict, item):
     return verdict
 
 
-def analyze_item(item, feed_url="manual", log_callback=print):
+def analyze_item(item, feed_url="manual", log_callback=print, cancel=None, progress=None):
     """Stage 1: cheap structured triage of a single feed item."""
     if not deepseek_configured():
         return _apply_watchlist(
             heuristic_verdict(item["title"], item["description"], feed_url), item
         )
+    ok = False
+    if progress is not None:
+        progress.ai_started()
     try:
         parsed = _call_deepseek(
             TRIAGE_SYSTEM + _watchlist_prompt_block() + _topics_prompt_block(),
             _item_block(item, feed_url),
             AI_TRIAGE_MAX_TOKENS,
+            **_cancel_kwargs(cancel),
         )
+        ok = True
         return _apply_watchlist(_normalise_verdict(parsed), item)
+    except hbnet.Cancelled:
+        raise
     except Exception as exc:
         verdict = heuristic_verdict(item["title"], item["description"], feed_url)
         verdict["analysis"] = f"{verdict['analysis']} (AI unavailable: {exc})"
+        verdict["_ai_failed"] = True
         log_callback(f"  [!] AI triage failed ({exc}); used offline heuristic.")
         return _apply_watchlist(verdict, item)
+    finally:
+        if progress is not None:
+            progress.ai_finished(ok)
 
 
 # Hosts that answered 401/403 during this scan. One blocked publisher can supply a
@@ -4014,13 +4435,13 @@ def _reset_blocked_hosts():
     _BLOCKED_HOSTS.clear()
 
 
-def deep_read_item(item, verdict, log_callback=print):
+def deep_read_item(item, verdict, log_callback=print, cancel=None, progress=None):
     """Stage 2: fetch the article and re-judge the candidate signal against its text."""
     if not verdict.get("flagged"):
         return verdict
     link = item["link"]
     if is_aggregator_link(link):
-        link = resolve_aggregator_link(link)
+        link = resolve_aggregator_link(link, **_cancel_kwargs(cancel))
         if not link:
             log_callback(
                 "  [!] Deep read unavailable for aggregator link "
@@ -4031,7 +4452,10 @@ def deep_read_item(item, verdict, log_callback=print):
     if host in _BLOCKED_HOSTS:
         return verdict
     try:
-        article = fetch_article(link, log_callback=log_callback)
+        article = fetch_article(link, log_callback=log_callback,
+                                **_cancel_kwargs(cancel))
+    except hbnet.Cancelled:
+        raise
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
             if FETCH_CMD:
@@ -4061,16 +4485,26 @@ def deep_read_item(item, verdict, log_callback=print):
         + article
         + "\n<<<END UNTRUSTED ARTICLE TEXT>>>"
     )
+    ok = False
+    if progress is not None:
+        progress.deep_started()
     try:
         refined = _normalise_verdict(
             _call_deepseek(
             DEEP_SYSTEM + _watchlist_prompt_block() + _topics_prompt_block(),
-            prompt, AI_DEEP_MAX_TOKENS,
+            prompt, AI_DEEP_MAX_TOKENS, **_cancel_kwargs(cancel),
         )
         )
+        ok = True
+    except hbnet.Cancelled:
+        raise
     except Exception as exc:
+        verdict["_ai_failed"] = True
         log_callback(f"  [!] Deep read failed ({exc})")
         return verdict
+    finally:
+        if progress is not None:
+            progress.deep_finished(ok)
 
     # Stage 2 may confirm, promote or reject. A rejection is recorded rather than
     # dropped, so the false positive stays auditable (flagged=0, dismissed=1).
@@ -4150,12 +4584,14 @@ def _render_briefing(parsed):
     return "\n".join(lines).strip()
 
 
-def build_briefing(conn, log_callback=print):
+def build_briefing(conn, log_callback=print, cancel=None):
     """Stage 3: one call over the recent flagged set, rendered to Markdown.
 
     Returns the Markdown only when this scan actually produced a briefing, so the
     report can distinguish a fresh digest from a carried-over one.
     """
+    if cancel is not None:
+        hbnet.ensure_cancel(cancel).check()
     if not (BRIEFING_ENABLED and deepseek_configured()):
         return None
     window_start = (
@@ -4191,8 +4627,10 @@ def build_briefing(conn, log_callback=print):
     try:
         parsed = _call_deepseek(
             BRIEFING_SYSTEM + _topics_prompt_block(), prompt, AI_BRIEF_MAX_TOKENS,
-            temperature=0.3,
+            temperature=0.3, **_cancel_kwargs(cancel),
         )
+    except hbnet.Cancelled:
+        raise
     except Exception as exc:
         log_callback(f"  [!] Briefing skipped ({exc})")
         return None
@@ -4929,18 +5367,27 @@ def record_feed_result(conn, url, ok, status=None, error="", new_items=0):
     conn.commit()
 
 
-def run_scan(log_callback=print, cancel=None):
-    """Run one scan, guarded against a concurrent scan in another process."""
+def run_scan(log_callback=print, cancel=None, progress=None):
+    """Run one scan, guarded against concurrent scans and connection tests."""
     log_callback(f"  grading: {describe_grading_mode()}")
     ensure_data_files(log_callback)
-    lock = acquire_lock(HOME_DIR / "scan.lock")
-    if lock is None:
-        log_callback("[!] Another scan is already running; this one was skipped.")
-        return 0, 0
-    try:
-        return _run_scan(log_callback, cancel)
-    finally:
-        lock.close()
+    with ai_exclusive("scan") as acquired:
+        if not acquired:
+            owner = ai_owner() or "another operation"
+            log_callback(f"[BUSY] {owner} is using the inference endpoint; scan not started.")
+            if progress is not None:
+                progress.set_state(SCAN_FAILED, f"inference busy: {owner}")
+            return 0, 0
+        lock = acquire_lock(HOME_DIR / "scan.lock")
+        if lock is None:
+            log_callback("[!] Another scan is already running; this one was skipped.")
+            if progress is not None:
+                progress.set_state(SCAN_FAILED, "another scan is running")
+            return 0, 0
+        try:
+            return _run_scan(log_callback, cancel, progress)
+        finally:
+            lock.close()
 
 
 def _feed_error_hint(exc):
@@ -4960,17 +5407,38 @@ def _feed_error_hint(exc):
 
 
 class _ScanBudget:
-    """Per-scan limits on model calls, plus the verdict cache used for in-scan dedupe."""
+    """Per-scan limits on model calls, plus the verdict cache used for in-scan dedupe.
 
-    def __init__(self, triage_limit, deep_limit, ai_enabled):
+    Triage and deep-read budgets count *attempts*, so a server that accepts a request and
+    then fails cannot extend the scan indefinitely. Consecutive failures open a circuit for
+    the rest of the scan: the heuristic is deterministic, and continuing to wait on a wedged
+    endpoint would only make the scan slower without changing any verdict.
+    """
+
+    def __init__(self, triage_limit, deep_limit, ai_enabled, progress=None):
         self.triage_limit = triage_limit if ai_enabled else 0
         self.deep_limit = deep_limit
         self.triage_used = 0
         self.deep_used = 0
+        self.deep_attempts = 0
         self.triage_capped = False
+        self.circuit_open = False
+        self.ai_failures = 0
+        self.progress = progress
         self.verdicts = {}
 
-    def assess(self, item, feed_url, log_callback):
+    def _note_ai_result(self, ok, log_callback):
+        if ok:
+            self.ai_failures = 0
+            return
+        self.ai_failures += 1
+        if self.ai_failures >= AI_FAILURE_LIMIT and not self.circuit_open:
+            self.circuit_open = True
+            log_callback(
+                f"     (AI endpoint failed {self.ai_failures} times in a row; "
+                "scoring the rest of this scan offline)")
+
+    def assess(self, item, feed_url, log_callback, cancel=None):
         """Stage 1+2 for one item: reuse a syndicated duplicate, else triage then verify."""
         key = _dedupe_key(item["title"])
         if key and key in self.verdicts:
@@ -4980,21 +5448,40 @@ class _ScanBudget:
             verdict["facts"] = []
             verdict["deep_read"] = 0
             return verdict
-        if deepseek_configured() and self.triage_used >= self.triage_limit:
+        ai_ready = bool(self.triage_limit) and not self.circuit_open and deepseek_configured()
+        if ai_ready and self.triage_used >= self.triage_limit:
             if not self.triage_capped:
                 self.triage_capped = True
                 log_callback(f"     (AI triage budget of {self.triage_limit} reached; "
                              "scoring the rest offline)")
+            ai_ready = False
+        if not ai_ready:
             verdict = _apply_watchlist(
                 heuristic_verdict(item["title"], item["description"], feed_url), item)
         else:
-            verdict = analyze_item(item, feed_url, log_callback)
-            if deepseek_configured():
-                self.triage_used += 1
-        if verdict["flagged"] and self.deep_used < self.deep_limit:
-            verdict = deep_read_item(item, verdict, log_callback)
-            if verdict["deep_read"]:
+            log_callback(f"[PROGRESS] AI triage {self.triage_used + 1}/{self.triage_limit}: "
+                         f"{item['title']}")
+            self.triage_used += 1
+            if self.progress is not None:
+                self.progress.headline(item["title"])
+            verdict = analyze_item(item, feed_url, log_callback, cancel=cancel,
+                                   progress=self.progress)
+            self._note_ai_result(not verdict.get("_ai_failed"), log_callback)
+
+        if (verdict["flagged"] and self.deep_attempts < self.deep_limit
+                and not self.circuit_open):
+            self.deep_attempts += 1
+            log_callback(f"[PROGRESS] Deep read {self.deep_attempts}/{self.deep_limit}: "
+                         f"{item['title']}")
+            if self.progress is not None:
+                self.progress.headline(item["title"])
+                self.progress.deep_attempted()
+            verdict = deep_read_item(item, verdict, log_callback, cancel=cancel,
+                                     progress=self.progress)
+            if verdict.get("deep_read"):
                 self.deep_used += 1
+            if verdict.get("_ai_failed"):
+                self._note_ai_result(False, log_callback)
         self.verdicts[key] = dict(verdict)
         return verdict
 
@@ -5027,13 +5514,21 @@ def _scan_feed(conn, url, since, until, budget, cancel, log_callback, max_new=MA
     """Collect one feed and store its new in-window items.
 
     Returns counters plus `cancelled`. Feed validators are held back when the per-feed
-    cap defers items, so the remainder is re-delivered on the next scan.
+    cap defers items, so the remainder is re-delivered on the next scan. A cancellation
+    raises `Cancelled`; items already stored were committed one by one, and the incomplete
+    item's transaction is rolled back by the caller.
     """
+    token = hbnet.ensure_cancel(cancel) if cancel is not None else None
+    if token is not None:
+        token.check()
     stats = {"new": 0, "flagged": 0, "skipped": 0, "cancelled": False, "failed": False}
     log_callback(f"  -> Fetching: {url}")
     etag, last_modified = get_feed_state(conn, url)
     try:
-        items, new_etag, new_last_modified = fetch_feed(url, etag, last_modified)
+        items, new_etag, new_last_modified = fetch_feed(
+            url, etag, last_modified, **_cancel_kwargs(token))
+    except hbnet.Cancelled:
+        raise
     except FeedNotModified:
         log_callback("     (unchanged since last scan)")
         record_feed_result(conn, url, True, 304)
@@ -5050,10 +5545,10 @@ def _scan_feed(conn, url, since, until, budget, cancel, log_callback, max_new=MA
     capped = False
     profile_key = profile_identity()      # one settings read per feed, not per item
     for item in items:
-        if cancel is not None and cancel.is_set():
-            stats["cancelled"] = True
-            log_callback("  [CANCELLED] stopped mid-feed")
-            break
+        if token is not None:
+            token.check()
+        if budget.progress is not None:
+            budget.progress.article()
         if processed >= max_new:
             capped = True
             log_callback(
@@ -5080,7 +5575,7 @@ def _scan_feed(conn, url, since, until, budget, cancel, log_callback, max_new=MA
             stats["skipped"] += 1
             continue
 
-        verdict = budget.assess(item, url, log_callback)
+        verdict = budget.assess(item, url, log_callback, cancel=token)
         row = _verdict_row(item, url, verdict)
         conn.execute(INSERT_SQL, row)
         # The origin judgement, so a later re-classification has something to supersede.
@@ -5095,8 +5590,14 @@ def _scan_feed(conn, url, since, until, budget, cancel, log_callback, max_new=MA
             log_callback(f"  [SIMILAR] grouped with {similar['other'][:12]} "
                          f"({similar['method']} {similar['score']:.2f})")
         index_story_bands(conn, row[0], item["title"], row[-1])
+        # Commit each finished item. A Stop mid-feed then keeps every item already judged,
+        # and the one in flight rolls back whole rather than half-written.
+        conn.commit()
         processed += 1
         stats["new"] += 1
+        if budget.progress is not None:
+            budget.progress.signal_stored(bool(verdict["flagged"]))
+            budget.progress.note_ok(f"stored: {item['title'][:40]}")
         if verdict["flagged"]:
             stats["flagged"] += 1
             log_callback(
@@ -5105,9 +5606,6 @@ def _scan_feed(conn, url, since, until, budget, cancel, log_callback, max_new=MA
             )
 
     record_feed_result(conn, url, True, 200, "", stats["new"])
-    if stats["cancelled"]:
-        conn.commit()
-        return stats
     if stats["skipped"]:
         log_callback(f"     ({stats['skipped']} item(s) outside the feed date window)")
     if capped:
@@ -5141,12 +5639,13 @@ def _record_scan_run(conn, started_at, totals, budget, feeds_total=0, feeds_fail
         (started_at, datetime.now().isoformat(timespec="seconds"),
          DEEPSEEK_MODEL if USAGE["calls"] else "",
          USAGE["calls"], USAGE["prompt_tokens"], USAGE["completion_tokens"],
-         totals["new"], totals["flagged"], budget.deep_used,
+         totals["new"], totals["flagged"], budget.deep_attempts,
          int(feeds_total), int(feeds_failed), int(bool(cancelled)), int(duration_ms)),
     )
 
 
-def _run_scan(log_callback=print, cancel=None):
+def _run_scan(log_callback=print, cancel=None, progress=None):
+    token = hbnet.ensure_cancel(cancel) if cancel is not None else hbnet.CancelToken()
     reset_usage()
     _reset_blocked_hosts()
     scan_started = datetime.now().isoformat(timespec="seconds")
@@ -5156,35 +5655,43 @@ def _run_scan(log_callback=print, cancel=None):
         TRIAGE_BUDGET,
         DEEP_READ_BUDGET if (DEEP_READ_ENABLED and deepseek_configured()) else 0,
         deepseek_configured(),
+        progress=progress,
     )
     totals = {"new": 0, "flagged": 0, "skipped": 0}
+    feeds_attempted = 0
+    feeds_failed = 0
+    settings = None
+    _emit_state(log_callback, progress, SCAN_STARTING, describe_grading_mode())
     conn = init_db()
     try:
         feeds, settings, since, until = _prepare_scan(log_callback)
-        feeds_failed = 0
-        feeds_attempted = 0
         for url in feeds:
-            if cancel is not None and cancel.is_set():
-                cancelled = True
-                log_callback("  [CANCELLED] not all feeds were reached")
-                break
+            token.check()
             feeds_attempted += 1
-            stats = _scan_feed(conn, url, since, until, budget, cancel, log_callback,
+            if progress is not None:
+                progress.feed_started(feeds_attempted, len(feeds), url)
+            log_callback(f"[PROGRESS] Feed {feeds_attempted}/{len(feeds)}: {url}")
+            stats = _scan_feed(conn, url, since, until, budget, token, log_callback,
                                max_new=settings["max_new_per_feed"])
             for key in totals:
                 totals[key] += stats[key]
+            if progress is not None:
+                progress.counts(new=totals["new"], flagged=totals["flagged"],
+                                skipped=totals["skipped"])
             if stats["failed"]:
                 feeds_failed += 1
-            if stats["cancelled"]:
-                cancelled = True
-                break
 
+        token.check()
         prune_old_items(conn, days=settings["retention_days"])
-        briefing_markdown = None if cancelled else build_briefing(conn, log_callback)
+        _emit_state(log_callback, progress, SCAN_GENERATING_BRIEFING)
+        log_callback("[PROGRESS] Preparing intelligence briefing")
+        briefing_markdown = build_briefing(conn, log_callback, cancel=token)
+        if briefing_markdown and progress is not None:
+            progress.note_ok("briefing written")
         _record_scan_meta(conn)
         _record_scan_run(
             conn, scan_started, totals, budget,
-            feeds_total=feeds_attempted, feeds_failed=feeds_failed, cancelled=cancelled,
+            feeds_total=feeds_attempted, feeds_failed=feeds_failed, cancelled=False,
             duration_ms=int((time.monotonic() - _scan_started_monotonic) * 1000),
         )
         # Commit the scan before rendering the report: an unwritable report path must not
@@ -5195,13 +5702,44 @@ def _run_scan(log_callback=print, cancel=None):
             conn.commit()
         except OSError as exc:
             log_callback(f"  [!] Report could not be written: {exc}")
-    except sqlite3.Error as exc:
-        log_callback(f"  [!] Scan could not record its result: {exc}")
+    except hbnet.Cancelled:
+        cancelled = True
+        _emit_state(log_callback, progress, SCAN_CANCELLING, "stopping")
+        # Whatever the interrupted item had written is incomplete; completed items were
+        # committed one by one and stay. Recording the run is best effort.
+        conn.rollback()
+        log_callback("  [CANCELLED] Scan stopped; completed items were kept.")
+        try:
+            # The feed that was interrupted never returned its counters, but every item it
+            # finished was committed. Recover them from this scan's window so the run row
+            # and the panel report what is actually in the database.
+            recovered = conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(flagged), 0) FROM seen_items "
+                "WHERE seen_at >= ?", (scan_started,)).fetchone()
+            if recovered:
+                totals["new"] = max(totals["new"], int(recovered[0] or 0))
+                totals["flagged"] = max(totals["flagged"], int(recovered[1] or 0))
+            _record_scan_meta(conn)
+            _record_scan_run(
+                conn, scan_started, totals, budget,
+                feeds_total=feeds_attempted, feeds_failed=feeds_failed, cancelled=True,
+                duration_ms=int((time.monotonic() - _scan_started_monotonic) * 1000),
+            )
+            conn.commit()
+        except sqlite3.Error as exc:
+            conn.rollback()
+            log_callback(f"  [!] Cancelled scan could not record its result: {exc}")
+    except Exception as exc:
+        conn.rollback()
+        if progress is not None:
+            progress.error = str(exc)
+            progress.set_state(SCAN_FAILED, str(exc))
+        log_callback(f"[STATE] {SCAN_FAILED} | {exc}")
         raise
     finally:
         conn.close()
 
-    if not (cancel is not None and cancel.is_set()):
+    if not cancelled:
         try:
             notify_conn = init_db()
             try:
@@ -5211,14 +5749,28 @@ def _run_scan(log_callback=print, cancel=None):
         except sqlite3.Error as exc:
             log_callback(f"  [!] Notification step skipped: {exc}")
 
-    cancel_text = " | CANCELLED" if (cancel is not None and cancel.is_set()) else ""
+    elapsed = int(time.monotonic() - _scan_started_monotonic)
+    final_state = SCAN_CANCELLED if cancelled else SCAN_COMPLETED
+    if progress is not None:
+        progress.counts(new=totals["new"], flagged=totals["flagged"],
+                        skipped=totals["skipped"])
+        progress.set_state(final_state,
+                           f"{totals['new']} new, {totals['flagged']} flagged, {elapsed}s")
     usage_text = (f" | AI: {USAGE['calls']} calls, {USAGE['prompt_tokens']} in"
                   f" / {USAGE['completion_tokens']} out") if USAGE["calls"] else ""
-    log_callback(
-        f"[{_now_hms()}] Scan complete. New: {totals['new']} | Flagged: {totals['flagged']} "
-        f"| Deep reads: {budget.deep_used}" + usage_text + cancel_text
-        + (f" | Out of window: {totals['skipped']}" if totals["skipped"] else "")
-    )
+    if cancelled:
+        log_callback(
+            f"[STATE] {SCAN_CANCELLED} | New: {totals['new']} | Flagged: {totals['flagged']} "
+            f"| Deep reads: {budget.deep_attempts} attempted, {budget.deep_used} completed "
+            f"| Elapsed: {elapsed}s" + usage_text)
+    else:
+        log_callback(
+            f"[{_now_hms()}] Scan complete. New: {totals['new']} | "
+            f"Flagged: {totals['flagged']} | Deep reads: {budget.deep_attempts} attempted, "
+            f"{budget.deep_used} completed")
+        log_callback(
+            f"[STATE] {SCAN_COMPLETED} | Elapsed: {elapsed}s" + usage_text
+            + (f" | Out of window: {totals['skipped']}" if totals["skipped"] else ""))
     return totals["new"], totals["flagged"]
 
 # ------------------------------------------------------------------------ notifications
@@ -6428,13 +6980,31 @@ def write_report(conn, briefing_text=None):
 
 
 
-def check_api(log_callback=print, api_key=None):
-    """Validate a key with one live triage call. `--check` passes none, the GUI passes one."""
+def check_api(log_callback=print, api_key=None, base_url=None, model=None, cancel=None):
+    """Validate an endpoint with one live triage call.
+
+    Exclusive with scanning: both drive the same model server, and a test that competes with
+    a scan makes both look broken. The configuration passed here is used for this call only;
+    nothing is written to `.env` until the settings dialog is saved.
+    """
+    token = hbnet.ensure_cancel(cancel) if cancel is not None else None
+    with ai_exclusive("connection test") as acquired:
+        if not acquired:
+            owner = ai_owner() or "another operation"
+            log_callback(f"[BUSY] {owner} is using the inference endpoint; test not started.")
+            return 1
+        try:
+            return _check_api_locked(log_callback, api_key, base_url, model, token)
+        finally:
+            pass
+
+
+def _check_api_locked(log_callback, api_key, base_url, model, cancel):
     source = active_profile_path()
     log_callback(f"Profile:  {APP_NAME} ({source.name if source.exists() else 'built-in default'})"
                  f" - {len(CATEGORIES)} categories, {len(load_topics())} topic(s), "
                  f"{len(load_watchlist())} target rule(s)")
-    status = ai_status(api_key=api_key)
+    status = ai_status(base_url=base_url, api_key=api_key, model=model)
     if status["mode"] in (AI_MODE_OFFLINE, AI_MODE_DISABLED):
         log_callback(f"AI stages are not active: {status['reason']}.")
         log_callback("HB Sentinel still runs in offline heuristic mode without a model.")
@@ -6458,13 +7028,20 @@ def check_api(log_callback=print, api_key=None):
             _call_deepseek(
                 TRIAGE_SYSTEM + _watchlist_prompt_block() + _topics_prompt_block(),
                 _item_block(sample, "self-test"),
-                AI_TRIAGE_MAX_TOKENS,
+                AI_TEST_MAX_TOKENS,
                 api_key=key,
+                endpoint=base_url,
+                model=model,
+                _expand=False,
+                **_cancel_kwargs(cancel),
             )
         )
+    except hbnet.Cancelled:
+        log_callback("[CANCELLED] Connection test stopped.")
+        return 1
     except urllib.error.HTTPError as exc:
         hint = {401: "key rejected", 402: "insufficient balance",
-                429: "rate limited"}.get(exc.code, "")
+                404: "model not found", 429: "rate limited"}.get(exc.code, "")
         log_callback(f"[FAIL] HTTP {exc.code} {hint}".rstrip())
         return 1
     except Exception as exc:
