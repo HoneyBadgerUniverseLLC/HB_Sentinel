@@ -85,8 +85,8 @@ broken installer is caught before a tag.
 
 ```bash
 python3 packaging/build.py deb --pure               # no dpkg-deb needed, e.g. on macOS
-sudo dpkg -i dist/hb-briefing_1.2.0_all.deb        # or: sudo apt install ./dist/...
-dpkg-deb -x dist/hb-briefing_1.2.0_all.deb /tmp/root   # inspect only
+sudo dpkg -i dist/hb-briefing_1.3.0_all.deb        # or: sudo apt install ./dist/...
+dpkg-deb -x dist/hb-briefing_1.3.0_all.deb /tmp/root   # inspect only
 HB_BRIEFING_HOME=/tmp/home /tmp/root/usr/lib/hb-briefing/hbnscan.py --reclassify --dry-run
 ```
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Sentinel v1.2.0 - Terminal UI
+HB Sentinel v1.3.0 - Terminal UI
 
 A curses front end for machines without a desktop: same engine, same database, same schedule.
 It shows the signal table with severity colours, filters, search and a detail pane, and can run,

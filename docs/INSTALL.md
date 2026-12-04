@@ -6,15 +6,15 @@ in your own user account.
 
 | Platform | Package | Command |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint, Pop!_OS, Zorin, Kali | `.deb` | `sudo apt install ./hb-briefing_1.2.0_all.deb` |
-| Fedora, RHEL, Rocky, Alma, openSUSE | `.rpm` | `sudo dnf install ./hb-briefing-1.2.0-1.*.noarch.rpm` |
+| Debian, Ubuntu, Mint, Pop!_OS, Zorin, Kali | `.deb` | `sudo apt install ./hb-briefing_1.3.0_all.deb` |
+| Fedora, RHEL, Rocky, Alma, openSUSE | `.rpm` | `sudo dnf install ./hb-briefing-1.3.0-1.*.noarch.rpm` |
 | Any x86_64 Linux | `.AppImage` | `chmod +x` and run; no install |
 | Arch, Manjaro, EndeavourOS | `PKGBUILD` | `makepkg -si` |
 | Windows 10/11 | `.exe` installer | double-click |
 | macOS 10.15+ | `.dmg` | drag to Applications |
 | iPadOS, ChromeOS, Android | web app | open the URL, *Add to Home Screen* |
 | Anything with Python 3.8+ | source | `./start.sh` or `pip install -r requirements.txt` |
-| Nothing at all (no install, any device) | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Sentinel/), or serve `dist/hb-briefing-1.2.0-wasm/` |
+| Nothing at all (no install, any device) | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Sentinel/), or serve `dist/hb-briefing-1.3.0-wasm/` |
 | A server, NAS or homelab | Docker | `docker compose up -d` |
 
 Every package keeps two things apart:
@@ -41,7 +41,7 @@ USB-stick install, a shared NFS home or a second isolated profile trivial.
 ### Debian, Ubuntu, Mint, Pop!_OS, Zorin, Kali
 
 ```bash
-sudo apt install ./hb-briefing_1.2.0_all.deb
+sudo apt install ./hb-briefing_1.3.0_all.deb
 hb-briefing                     # desktop app
 hb-briefing-cli                 # one scan from a terminal
 hb-briefing-cli --daemon        # keep scanning on the interval in settings
@@ -62,8 +62,8 @@ if you want a clean slate.
 ### Fedora, RHEL, Rocky, Alma, openSUSE
 
 ```bash
-sudo dnf install ./hb-briefing-1.2.0-1.*.noarch.rpm     # Fedora / RHEL family
-sudo zypper install ./hb-briefing-1.2.0-1.*.noarch.rpm  # openSUSE
+sudo dnf install ./hb-briefing-1.3.0-1.*.noarch.rpm     # Fedora / RHEL family
+sudo zypper install ./hb-briefing-1.3.0-1.*.noarch.rpm  # openSUSE
 ```
 
 On openSUSE the dependency is named `python3-python-dotenv`; if `dnf`/`zypper` refuses to
@@ -73,14 +73,14 @@ the Debian route.
 ### Any Linux: AppImage
 
 ```bash
-chmod +x hb-briefing-1.2.0-linux-x86_64.AppImage
-./hb-briefing-1.2.0-linux-x86_64.AppImage
+chmod +x hb-briefing-1.3.0-linux-x86_64.AppImage
+./hb-briefing-1.3.0-linux-x86_64.AppImage
 ```
 
 The AppImage carries its own Python, Tk and libraries, so it works on an old distribution, a
 locked-down work laptop or a live USB with no package manager. Nothing is written outside your
 state directory. If your system lacks FUSE, run it with
-`APPIMAGE_EXTRACT_AND_RUN=1 ./hb-briefing-1.2.0-linux-x86_64.AppImage`.
+`APPIMAGE_EXTRACT_AND_RUN=1 ./hb-briefing-1.3.0-linux-x86_64.AppImage`.
 
 ### Arch, Manjaro, EndeavourOS
 
@@ -121,14 +121,14 @@ systemctl --user enable --now hb-briefing.service
 
 ## Windows 10 and 11
 
-Run `hb-briefing-1.2.0-windows-setup.exe`. It installs per user into
+Run `hb-briefing-1.3.0-windows-setup.exe`. It installs per user into
 `%LOCALAPPDATA%\Programs\HBBriefing`, so no administrator password is needed, and it adds Start
 menu entries for the desktop app, the command line and the web app.
 
 The installer leaves `%LOCALAPPDATA%\HB Sentinel` alone on uninstall: your database, feeds and
 `.env` survive an upgrade or a reinstall.
 
-Prefer no installer? Use `hb-briefing-1.2.0-windows-portable.zip`: unzip anywhere and run
+Prefer no installer? Use `hb-briefing-1.3.0-windows-portable.zip`: unzip anywhere and run
 `hb-briefing.exe`. The folder carries its own Python, so no interpreter is needed on the
 machine.
 
@@ -268,12 +268,12 @@ To run it yourself:
 
 ```bash
 python3 packaging/build.py wasm
-cd dist/hb-briefing-1.2.0-wasm
+cd dist/hb-briefing-1.3.0-wasm
 python3 -m http.server 8765
 # open http://127.0.0.1:8765/ and drop a file on it
 ```
 
-Or take `hb-briefing-1.2.0-wasm.zip` from the release, unzip it anywhere, and serve that folder
+Or take `hb-briefing-1.3.0-wasm.zip` from the release, unzip it anywhere, and serve that folder
 the same way. A local server is required — a `file://` page cannot fetch its own modules.
 
 It accepts a JSON or CSV export from the desktop app, an RSS/Atom feed, an OPML feed list (it

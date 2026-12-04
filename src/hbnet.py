@@ -60,6 +60,7 @@ __all__ = [
     "shape_ok",
     "open_url",
     "read_capped",
+    "close_quietly",
 ]
 
 MAX_URL_LENGTH = 4096
@@ -264,6 +265,18 @@ def ensure_cancel(value):
     if hasattr(value, "is_set") and hasattr(value, "set"):
         return CancelToken(event=value)
     raise TypeError(f"{type(value).__name__} is not a cancellation token")
+
+
+def close_quietly(response):
+    """Close an HTTP response body without letting a broken/mock stream raise.
+
+    Python 3.8's `HTTPError.close()` can raise from the temp-file wrapper even when the
+    caller only wants the status and headers; a close must never change the outcome.
+    """
+    try:
+        response.close()
+    except Exception:                                          # noqa: BLE001
+        pass
 
 
 def _shutdown(sock):
@@ -634,7 +647,7 @@ def open_url(url, purpose, timeout=15, headers=None, method=None, data=None,
             location = exc.headers.get("Location") if exc.headers else None
             if exc.code not in REDIRECT_CODES or not location:
                 raise
-            exc.close()
+            close_quietly(exc)
             visited.append(target.url)
             # A relative Location is resolved against the hop that produced it, and the next
             # loop iteration validates the result under the same purpose.

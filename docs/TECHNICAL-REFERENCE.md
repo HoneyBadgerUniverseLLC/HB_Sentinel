@@ -1,7 +1,7 @@
 # HB Sentinel — Technical Reference
 
 Everything needed to maintain, extend, audit or deploy HB Sentinel. It describes the code as
-shipped in v1.2.0: the module layout, the configuration model, the scoring ladder, the AI
+shipped in v1.3.0: the module layout, the configuration model, the scoring ladder, the AI
 contract, the storage schema, the security posture, and the operational procedures. Every
 statement here can be checked against the source; function and constant names are given so it
 can be. Domain-specific examples come from whichever profile is active — the mechanism is the

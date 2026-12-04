@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Sentinel v1.2.0 - Core Engine
+HB Sentinel v1.3.0 - Core Engine
 
 An RSS/Atom assessment toolkit. One scan collects items, grades them, optionally verifies the
 flagged ones against their article, and writes a digest:
@@ -2251,7 +2251,7 @@ def resolve_aggregator_link(link, cache=None, cancel=None):
             raise
         except Exception as exc:                               # noqa: BLE001
             if isinstance(exc, urllib.error.HTTPError):
-                exc.close()
+                hbnet.close_quietly(exc)
             pass  # unresolvable (offline, blocked, or new format)
     resolved = safe_link(resolved)
     cache[cache_key] = resolved
@@ -3643,9 +3643,9 @@ def fetch_feed(url, etag=None, last_modified=None, timeout=FETCH_TIMEOUT, cancel
             new_last_modified = resp.headers.get("Last-Modified")
     except urllib.error.HTTPError as exc:
         if exc.code == 304:
-            exc.close()
+            hbnet.close_quietly(exc)
             raise FeedNotModified(url) from None
-        exc.close()
+        hbnet.close_quietly(exc)
         raise
 
     return _parse_feed(raw, url), new_etag, new_last_modified
@@ -3885,7 +3885,7 @@ def fetch_article(url, timeout=FETCH_TIMEOUT, log_callback=None, cancel=None):
             raw = _read_capped(resp, MAX_ARTICLE_BYTES, cancel=cancel)
     except urllib.error.HTTPError as exc:
         blocked = exc.code in (401, 403)
-        exc.close()
+        hbnet.close_quietly(exc)
         if not FETCH_CMD or not (blocked or FETCH_CMD_ALWAYS):
             raise
         if log_callback:
@@ -4143,7 +4143,7 @@ def _call_deepseek(system_prompt, user_prompt, max_tokens, temperature=0.2, api_
         except hbnet.Cancelled:
             raise
         except urllib.error.HTTPError as exc:
-            exc.close()
+            hbnet.close_quietly(exc)
             if exc.code == 400 and json_mode:
                 # Some compatible servers reject JSON mode outright.
                 json_mode = False
