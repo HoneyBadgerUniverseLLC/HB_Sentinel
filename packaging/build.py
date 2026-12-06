@@ -57,7 +57,8 @@ WASM_MODULES = ("hbwasm.py", "hbnscan.py", "hbnet.py", "hbrecords.py", "hbtheme.
                 "hbsimilar.py", "hbversion.py")
 # Deliberately absent from the desktop payloads: the browser adapter is only useful in the tab.
 BROWSER_ONLY = ("hbwasm.py",)
-DOC_FILES = {path.name: path.name for path in sorted((ROOT / "docs").glob("*.md"))}
+DOC_FILES = {str(path.relative_to(ROOT / "docs")): str(path.relative_to(ROOT / "docs"))
+             for path in sorted((ROOT / "docs").rglob("*.md"))}
 
 MAINTAINER = "James HoneyBadger <james@amiga-fan.net>"
 HOMEPAGE = "https://github.com/James-HoneyBadger/HB_Sentinel"
@@ -131,7 +132,9 @@ def stage_runtime(destination, with_docs=True):
         for source_name, target_name in DOC_FILES.items():
             source = ROOT / "docs" / source_name
             if source.is_file():
-                shutil.copy2(source, docs / target_name)
+                target = docs / target_name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
     return destination
 
 
