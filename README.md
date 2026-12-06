@@ -581,3 +581,5 @@ HB Sentinel is MIT licensed and uses only the Python standard library plus `pyth
 | `wasm/` | Browser application shell |
 
 The root-level `hbnscan.py` and `hbnscan_gui.py` are compatibility entry points; `start.sh` and existing CLI commands still work. Existing checkout-local data stays at the repository root; the runtime `profiles/` directory is ignored by Git. Packaged installations retain their existing flat runtime layout. In a Git checkout, run tests with `PYTHONPATH=src python3 -m unittest discover -s tests -v`.
+
+Part of the [Honey Badger Universe workshop](https://github.com/James-HoneyBadger/James-HoneyBadger#philosophy--open-source-commitment). Built for curiosity; shared for anyone interested.
