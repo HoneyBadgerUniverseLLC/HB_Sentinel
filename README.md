@@ -45,7 +45,11 @@ python3 hbnscan.py --serve   # the web app, in your browser
 python3 hbnscan.py --tui     # the terminal UI
 ```
 
-## What's new in 1.3.0 — December 3, 2026
+## What's new in 1.3.1 — December 5, 2026
+
+Maintenance release: distribution bundles now retain nested documentation, including the runtime recovery evidence. No database or scan behavior changes.
+
+### From 1.3.0
 
 This release focuses on responsive scanning, reliable local AI inference and accessibility.
 
@@ -67,11 +71,11 @@ key in your own user directory rather than in the program files:
 
 | Platform | Package | One-line install |
 | --- | --- | --- |
-| Debian, Ubuntu, Mint, Pop!_OS, Kali | `.deb` | `sudo apt install ./hb-briefing_1.3.0_all.deb` |
-| Fedora, RHEL, Rocky, openSUSE | `.rpm` | `sudo dnf install ./hb-briefing-1.3.0-1.*.noarch.rpm` |
+| Debian, Ubuntu, Mint, Pop!_OS, Kali | `.deb` | `sudo apt install ./hb-briefing_1.3.1_all.deb` |
+| Fedora, RHEL, Rocky, openSUSE | `.rpm` | `sudo dnf install ./hb-briefing-1.3.1-1.*.noarch.rpm` |
 | Any x86_64 Linux | `.AppImage` | `chmod +x hb-briefing-*.AppImage && ./hb-briefing-*.AppImage` |
 | Arch, Manjaro | `PKGBUILD` | `makepkg -si` |
-| Windows 10/11 | `.exe` | run `hb-briefing-1.3.0-windows-setup.exe` (per user, no admin) |
+| Windows 10/11 | `.exe` | run `hb-briefing-1.3.1-windows-setup.exe` (per user, no admin) |
 | macOS (Apple silicon) | `.dmg` | drag **HB Sentinel** to *Applications*; Intel users can run from source |
 | iPadOS, iPhone, ChromeOS, Android | web app | run `hb-briefing-web --host 0.0.0.0` and *Add to Home Screen* |
 | Nothing installed at all | WebAssembly | [live demo](https://james-honeybadger.github.io/HB_Sentinel/), or serve `dist/hb-briefing-*-wasm/` |

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1 — 2026-12-05
+
+Preserve nested documentation in packaged runtimes, including the recovery evidence.
+Repository guidance was also updated. No data format or runtime behavior change.
+
+[Full comparison](https://github.com/James-HoneyBadger/HB_Sentinel/compare/v1.3.0...v1.3.1)
+
 ## 1.3.0 — 2026-12-03
 
 Runtime recovery for scans and local inference. No schema or data-format change; existing

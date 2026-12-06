@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Sentinel v1.3.0 - Core Engine
+HB Sentinel v1.3.1 - Core Engine
 
 An RSS/Atom assessment toolkit. One scan collects items, grades them, optionally verifies the
 flagged ones against their article, and writes a digest:
