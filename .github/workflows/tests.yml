@@ -2,7 +2,11 @@ name: Tests
 
 on:
   push:
+    branches: [main]
   pull_request:
+  schedule:
+    - cron: '23 5 * * 0'
+  workflow_dispatch:
 
 # The default GITHUB_TOKEN inherits whatever the repository setting allows; this job only
 # reads the checkout, so say so explicitly.
@@ -27,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         # Both ends of the supported range plus the two releases most users actually run.
-        python-version: ["3.8", "3.10", "3.12", "3.13"]
+        python-version: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.8","3.10","3.12","3.13"]' || '["3.8","3.13"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
