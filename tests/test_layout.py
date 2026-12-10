@@ -4,9 +4,11 @@ These tests cover the split between bundled assets (read-only) and user state (w
 is what a .deb, an AppImage or a frozen Windows build relies on.
 """
 import json
+import os
+import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PosixPath
 from unittest import mock
 
 import hbnscan
@@ -78,6 +80,13 @@ class InstalledLayoutTest(unittest.TestCase):
         self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0],
                          hbnscan.SCHEMA_VERSION)
 
+    def test_acquire_lock_creates_a_missing_parent_directory(self):
+        target = self.home / "nested" / "ai.lock"
+        handle = hbnscan.acquire_lock(target)
+        self.addCleanup(handle.close)
+        self.assertIsNotNone(handle)
+        self.assertTrue(target.is_file(), "a lock under a fresh state directory must open")
+
     def test_connections_are_configured_for_concurrent_readers(self):
         conn = hbnscan.connect(self.home / "state.db")
         self.addCleanup(conn.close)
@@ -111,9 +120,80 @@ class InstalledLayoutTest(unittest.TestCase):
                              clear=True):
             self.assertEqual(hbnscan.default_home(), self.home)
 
+    def test_the_canonical_name_outranks_every_legacy_alias(self):
+        canonical = self.home / "canonical"
+        with mock.patch.dict("os.environ", {"HB_SENTINEL_HOME": str(canonical),
+                                            "HB_BRIEFING_HOME": str(self.home),
+                                            "WATCHDOG_HOME": str(self.home / "legacy")},
+                             clear=True):
+            self.assertEqual(hbnscan.default_home(), canonical)
+
     def test_a_source_checkout_keeps_state_beside_the_code(self):
         with mock.patch.dict("os.environ", {}, clear=True):
             self.assertEqual(hbnscan.default_home(), hbnscan.SOURCE_ROOT)
+
+
+class PlatformDataDirTest(unittest.TestCase):
+    """An installed (frozen) build keeps legacy state and canonicalises fresh installs."""
+
+    def _resolve(self, platform, osname, home, env, legacy=None):
+        if legacy is not None:
+            legacy.mkdir(parents=True, exist_ok=True)
+        # Pin hbnscan to a POSIX Path so simulating os.name == "nt" does not make pathlib try
+        # to build WindowsPath objects on this host.
+        with mock.patch.object(sys, "platform", platform), \
+                mock.patch.object(os, "name", osname), \
+                mock.patch.object(hbnscan, "Path", PosixPath), \
+                mock.patch.object(Path, "home", lambda: home), \
+                mock.patch.dict("os.environ", env, clear=True):
+            return hbnscan._platform_data_dir()
+
+    def test_fresh_linux_install_uses_canonical(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            canonical = base / "hb-sentinel"
+            self.assertEqual(
+                self._resolve("linux", "posix", base / "home", {"XDG_DATA_HOME": str(base)}),
+                canonical)
+
+    def test_existing_linux_install_keeps_legacy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            legacy = base / "hb-briefing"
+            self.assertEqual(
+                self._resolve("linux", "posix", base / "home", {"XDG_DATA_HOME": str(base)},
+                              legacy=legacy),
+                legacy)
+
+    def test_fresh_macos_install_uses_canonical(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            canonical = home / "Library" / "Application Support" / "HB Sentinel"
+            self.assertEqual(self._resolve("darwin", "posix", home, {}), canonical)
+
+    def test_existing_macos_install_keeps_legacy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            legacy = home / "Library" / "Application Support" / "HB Briefing"
+            self.assertEqual(self._resolve("darwin", "posix", home, {}, legacy=legacy),
+                             legacy)
+
+    def test_fresh_windows_install_uses_canonical(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "localappdata"
+            canonical = base / "HB Sentinel"
+            self.assertEqual(
+                self._resolve("win32", "nt", base / "home", {"LOCALAPPDATA": str(base)}),
+                canonical)
+
+    def test_existing_windows_install_keeps_legacy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "localappdata"
+            legacy = base / "HB Briefing"
+            self.assertEqual(
+                self._resolve("win32", "nt", base / "home", {"LOCALAPPDATA": str(base)},
+                              legacy=legacy),
+                legacy)
 
 
 if __name__ == "__main__":

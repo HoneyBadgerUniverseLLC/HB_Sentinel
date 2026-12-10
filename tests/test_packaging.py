@@ -109,6 +109,15 @@ class RecipeTest(unittest.TestCase):
         self.assertIn("tkinter", script, "the launcher must explain a missing tkinter")
         self.assertTrue(script.startswith("#!/bin/sh"))
 
+    def test_launchers_prefer_the_canonical_state_variable(self):
+        script = build.launcher("cli", "/usr/lib/hb-briefing")
+        self.assertIn("HB_SENTINEL_HOME", script)
+        # An existing legacy directory must be kept; a fresh install uses hb-sentinel.
+        self.assertIn('_legacy="${XDG_DATA_HOME:-$HOME/.local/share}/hb-briefing"', script)
+        self.assertIn('export HB_SENTINEL_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/hb-sentinel"',
+                      script)
+        self.assertIn("export HB_BRIEFING_HOME=\"$_legacy\"", script)
+
 
 if __name__ == "__main__":
     unittest.main()

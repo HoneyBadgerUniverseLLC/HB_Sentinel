@@ -1,14 +1,14 @@
 # Homebrew formula. `python3 packaging/build.py source` writes the filled-in copy to
 # dist/hb-briefing.rb, with the version and the real checksum of the release tarball.
 #
-#   brew tap James-HoneyBadger/hb-briefing https://github.com/James-HoneyBadger/HB_Briefing
+#   brew tap James-HoneyBadger/hb-briefing https://github.com/James-HoneyBadger/HB_Sentinel
 #   brew install hb-briefing
 class HbBriefing < Formula
   include Language::Python::Virtualenv
 
   desc "Local-first news and regulatory signal monitor with dossiers and actions"
-  homepage "https://github.com/James-HoneyBadger/HB_Briefing"
-  url "https://github.com/James-HoneyBadger/HB_Briefing/archive/refs/tags/v@VERSION@.tar.gz"
+  homepage "https://github.com/James-HoneyBadger/HB_Sentinel"
+  url "https://github.com/James-HoneyBadger/HB_Sentinel/archive/refs/tags/v@VERSION@.tar.gz"
   sha256 "@SHA256@"
   license "MIT"
 
@@ -32,8 +32,14 @@ class HbBriefing < Formula
       (bin/name).write <<~SH
         #!/bin/sh
         set -e
-        : "${HB_BRIEFING_HOME:=${XDG_DATA_HOME:-$HOME/.local/share}/hb-briefing}"
-        export HB_BRIEFING_HOME
+        if [ -z "${HB_SENTINEL_HOME:-}${HB_BRIEFING_HOME:-}${WATCHDOG_HOME:-}" ]; then
+          _legacy="${XDG_DATA_HOME:-$HOME/.local/share}/hb-briefing"
+          if [ -d "$_legacy" ]; then
+            export HB_BRIEFING_HOME="$_legacy"
+          else
+            export HB_SENTINEL_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/hb-sentinel"
+          fi
+        fi
         exec "#{libexec}/bin/python" "#{libexec}/#{script}" "$@"
       SH
       (bin/name).chmod 0755

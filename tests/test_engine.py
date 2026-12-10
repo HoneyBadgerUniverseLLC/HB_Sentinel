@@ -113,6 +113,88 @@ class MigrationTest(DatabaseCase):
             copy.close()
 
 
+class BackupSafetyTest(DatabaseCase):
+    """A backup must never clobber a good destination with a partial copy."""
+
+    def _existing_backup(self):
+        path = Path(self.directory.name) / "previous.db"
+        prior = sqlite3.connect(str(path))
+        prior.execute("CREATE TABLE marker (value TEXT)")
+        prior.execute("INSERT INTO marker VALUES ('previous-good')")
+        prior.commit()
+        prior.close()
+        return path
+
+    def test_a_successful_backup_atomically_replaces_the_destination(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = self._existing_backup()
+        target = hbnscan.backup_database(destination)
+        copy = sqlite3.connect(str(target))
+        try:
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0], 1)
+            with self.assertRaises(sqlite3.OperationalError):
+                copy.execute("SELECT * FROM marker")
+        finally:
+            copy.close()
+
+    def test_a_failed_replace_preserves_the_previous_destination(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = self._existing_backup()
+        with mock.patch.object(hbnscan.os, "replace", side_effect=OSError("read-only")):
+            with self.assertRaisesRegex(OSError, "read-only"):
+                hbnscan.backup_database(destination, conn=conn)
+        copy = sqlite3.connect(str(destination))
+        try:
+            self.assertEqual(copy.execute("SELECT value FROM marker").fetchone()[0],
+                             "previous-good")
+        finally:
+            copy.close()
+
+    def test_a_failed_validation_preserves_the_previous_destination(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = self._existing_backup()
+        with mock.patch.object(hbnscan, "_validate_backup",
+                               side_effect=sqlite3.DatabaseError("corrupt")):
+            with self.assertRaisesRegex(sqlite3.DatabaseError, "corrupt"):
+                hbnscan.backup_database(destination, conn=conn)
+        copy = sqlite3.connect(str(destination))
+        try:
+            self.assertEqual(copy.execute("SELECT value FROM marker").fetchone()[0],
+                             "previous-good")
+        finally:
+            copy.close()
+
+    def test_failures_leave_no_staging_files_behind(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = Path(self.directory.name) / "copy.db"
+        with mock.patch.object(hbnscan, "_validate_backup",
+                               side_effect=sqlite3.DatabaseError("corrupt")):
+            with self.assertRaises(sqlite3.DatabaseError):
+                hbnscan.backup_database(destination, conn=conn)
+        leftovers = list(Path(self.directory.name).glob(".copy.db.*.tmp"))
+        self.assertEqual(leftovers, [])
+
+    def test_an_invalid_destination_directory_is_reported(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        blocker = Path(self.directory.name) / "not-a-directory"
+        blocker.write_text("file", encoding="utf-8")
+        with self.assertRaisesRegex(OSError, "Cannot create backup directory"):
+            hbnscan.backup_database(blocker / "copy.db", conn=conn)
+
+    def test_staged_copy_is_validated_against_the_source_schema(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = Path(self.directory.name) / "copy.db"
+        with mock.patch.object(hbnscan, "_validate_backup") as validate:
+            hbnscan.backup_database(destination, conn=conn)
+        self.assertTrue(validate.called)
+
+
 class RankingTest(DatabaseCase):
     def test_newest_means_newest_news_not_newest_ingest(self):
         conn = self.connect()
