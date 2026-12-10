@@ -80,12 +80,14 @@ def default_home():
 
     ``HB_SENTINEL_HOME`` is the canonical override and wins over the retained legacy names
     ``HB_BRIEFING_HOME`` and ``WATCHDOG_HOME``, so an existing configuration keeps working
-    untouched while new automation can use the canonical variable.
+    untouched while new automation can use the canonical variable. Each variable is stripped
+    before use, so a whitespace-only value is treated as unset instead of shadowing the next
+    name in line.
     """
-    override = (os.getenv("HB_SENTINEL_HOME") or os.getenv("HB_BRIEFING_HOME")
-                or os.getenv("WATCHDOG_HOME") or "").strip()
-    if override:
-        return Path(override).expanduser()
+    for name in ("HB_SENTINEL_HOME", "HB_BRIEFING_HOME", "WATCHDOG_HOME"):
+        value = (os.getenv(name) or "").strip()
+        if value:
+            return Path(value).expanduser()
     if getattr(sys, "frozen", False):
         return _platform_data_dir()
     return SOURCE_ROOT

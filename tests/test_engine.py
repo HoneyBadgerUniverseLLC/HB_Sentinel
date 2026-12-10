@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -193,6 +194,103 @@ class BackupSafetyTest(DatabaseCase):
         with mock.patch.object(hbnscan, "_validate_backup") as validate:
             hbnscan.backup_database(destination, conn=conn)
         self.assertTrue(validate.called)
+
+    def test_an_interrupted_copy_preserves_the_previous_destination(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = self._existing_backup()
+
+        class FailingBackup(sqlite3.Connection):
+            def backup(self, target, *args, **kwargs):
+                raise sqlite3.DatabaseError("interrupted")
+
+        failing = sqlite3.connect(str(self.db_path), factory=FailingBackup)
+        self.addCleanup(failing.close)
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "interrupted"):
+            hbnscan.backup_database(destination, conn=failing)
+        copy = sqlite3.connect(str(destination))
+        try:
+            self.assertEqual(copy.execute("SELECT value FROM marker").fetchone()[0],
+                             "previous-good")
+        finally:
+            copy.close()
+
+    def test_a_symlink_destination_to_the_source_is_refused(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        link = Path(self.directory.name) / "alias.db"
+        try:
+            link.symlink_to(self.db_path)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        with self.assertRaises(ValueError):
+            hbnscan.backup_database(link, conn=conn)
+
+    def test_a_symlink_destination_is_replaced_not_followed(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        real = Path(self.directory.name) / "other.db"
+        real.write_text("keep me", encoding="utf-8")
+        link = Path(self.directory.name) / "alias.db"
+        try:
+            link.symlink_to(real)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        target = hbnscan.backup_database(link, conn=conn)
+        self.assertFalse(link.is_symlink(), "the symlink must be replaced by a regular file")
+        self.assertEqual(real.read_text(encoding="utf-8"), "keep me")
+        copy = sqlite3.connect(str(target))
+        try:
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0], 1)
+        finally:
+            copy.close()
+
+    def test_concurrent_backups_to_distinct_destinations_are_both_complete(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        first = Path(self.directory.name) / "first.db"
+        second = Path(self.directory.name) / "second.db"
+        barrier = threading.Barrier(2)
+
+        def run(destination):
+            barrier.wait()
+            hbnscan.backup_database(destination)
+
+        threads = [threading.Thread(target=run, args=(first,)),
+                   threading.Thread(target=run, args=(second,))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        for path in (first, second):
+            copy = sqlite3.connect(str(path))
+            try:
+                self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0],
+                                 1)
+            finally:
+                copy.close()
+
+    def test_concurrent_backups_to_the_same_destination_stay_valid(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = Path(self.directory.name) / "shared.db"
+        barrier = threading.Barrier(2)
+
+        def run():
+            barrier.wait()
+            hbnscan.backup_database(destination)
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        copy = sqlite3.connect(str(destination))
+        try:
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0], 1)
+        finally:
+            copy.close()
+        self.assertEqual(list(Path(self.directory.name).glob(".shared.db.*.tmp")), [])
 
 
 class RankingTest(DatabaseCase):

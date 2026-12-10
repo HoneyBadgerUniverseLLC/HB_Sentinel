@@ -33,11 +33,11 @@ class HbBriefing < Formula
         #!/bin/sh
         set -e
         if [ -z "${HB_SENTINEL_HOME:-}${HB_BRIEFING_HOME:-}${WATCHDOG_HOME:-}" ]; then
-          _legacy="${XDG_DATA_HOME:-$HOME/.local/share}/hb-briefing"
+          _legacy="$HOME/Library/Application Support/HB Briefing"
           if [ -d "$_legacy" ]; then
             export HB_BRIEFING_HOME="$_legacy"
           else
-            export HB_SENTINEL_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/hb-sentinel"
+            export HB_SENTINEL_HOME="$HOME/Library/Application Support/HB Sentinel"
           fi
         fi
         exec "#{libexec}/bin/python" "#{libexec}/#{script}" "$@"

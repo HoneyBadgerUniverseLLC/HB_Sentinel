@@ -533,7 +533,7 @@ self.addEventListener("fetch", (event) => {
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HBBriefing/1.0"
+    server_version = f"HB-Sentinel/{hbnscan.VERSION}"
     token = ""
     allowed_hosts = set()
     quiet = False

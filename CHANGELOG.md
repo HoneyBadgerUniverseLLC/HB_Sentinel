@@ -8,8 +8,9 @@
   or `HB Briefing` directory keeps working untouched. `HB_SENTINEL_HOME` is the canonical
   override and wins over the retained `HB_BRIEFING_HOME` and `WATCHDOG_HOME` aliases.
 - **Safer backups.** `backup_database` now stages into a restrictive temporary file in the
-  destination directory, validates the copy, fsyncs and atomically replaces the destination, so
-  an interrupted backup can never leave a truncated file or clobber a previous good backup.
+  destination directory, validates the copy, fsyncs (best effort, where the platform supports
+  it) and atomically replaces the destination, so an interrupted backup can never leave a
+  truncated file or clobber a previous good backup.
 - **Branding and packaging metadata.** The terminal and web headers, bundled example files,
   Dockerfile comment, Windows installer publisher, PyInstaller metadata and the stale
   `HB_Briefing` repository URLs in the PKGBUILD and Homebrew formula now all say HB Sentinel /
