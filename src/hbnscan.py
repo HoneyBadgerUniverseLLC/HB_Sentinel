@@ -3584,7 +3584,7 @@ def _parse_feed(raw, source):
     # other encoding) can trivially hide.
     if _safe_ET is not None:
         try:
-            root = _safe_ET.fromstring(raw)
+            root = _safe_ET.fromstring(raw, forbid_dtd=True)
         except ValueError as exc:
             raise FeedError(f"{source}: DTD/entity declarations are not allowed") from exc
         except ET.ParseError as exc:
@@ -3762,42 +3762,70 @@ def pdf_to_text(raw):
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return ""
-    try:
+    timed_out = threading.Event()
+
+    def stop_child():
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    def expire():
+        timed_out.set()
+        stop_child()
+
+    def feed_input():
         try:
             proc.stdin.write(raw)
-            proc.stdin.close()
-        except (BrokenPipeError, OSError):
-            pass                    # the child may exit before reading; output is empty then
-        chunks = []
-        total = 0
-        while True:
-            chunk = proc.stdout.read(65536)
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except (OSError, ValueError):
+                pass
+
+    watchdog = threading.Timer(timeout, expire)
+    watchdog.daemon = True
+    writer = threading.Thread(target=feed_input, daemon=True)
+    chunks = []
+    total = 0
+    capped = False
+    watchdog.start()
+    writer.start()
+    try:
+        while total < PDFTOTEXT_MAX_BYTES:
+            chunk = proc.stdout.read(min(4096, PDFTOTEXT_MAX_BYTES - total))
             if not chunk:
                 break
-            total += len(chunk)
-            if total > PDFTOTEXT_MAX_BYTES:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-                break
             chunks.append(chunk)
+            total += len(chunk)
+        if total == PDFTOTEXT_MAX_BYTES:
+            capped = True
+            stop_child()
         try:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            expire()
+            proc.wait(timeout=1)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        stop_child()
+        return ""
     finally:
+        watchdog.cancel()
+        writer.join(timeout=1)
         try:
             proc.stdout.close()
-        except OSError:
+        except (OSError, ValueError):
             pass
-        try:
-            proc.stdin.close()
-        except OSError:
-            pass
+        if proc.returncode is None:
+            stop_child()
+            try:
+                proc.wait(timeout=1)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    if timed_out.is_set() or (proc.returncode != 0 and not capped):
+        return ""
     text = b"".join(chunks).decode("utf-8", errors="replace")
     return " ".join(text.split())[:MAX_ARTICLE_CHARS]
 

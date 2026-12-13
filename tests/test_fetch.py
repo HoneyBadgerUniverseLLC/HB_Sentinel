@@ -1,6 +1,8 @@
 import email.message
 import io
 import subprocess
+import sys
+import time
 import tempfile
 import unittest
 import urllib.error
@@ -67,6 +69,24 @@ class PdfExtractionTest(unittest.TestCase):
         self.assertEqual(text, "")
         self.assertTrue(any("pdftotext" in line for line in lines))
 
+    def test_pdf_child_that_never_reads_input_is_timed_out(self):
+        real_popen = subprocess.Popen
+        def stalled_child(_argv, **kwargs):
+            return real_popen([sys.executable, "-c", "import time; time.sleep(60)"], **kwargs)
+
+        start = time.monotonic()
+        with mock.patch.object(hbnscan, "PDFTOTEXT", "pdftotext"), \
+             mock.patch.object(hbnscan, "FETCH_CMD_TIMEOUT", 1), \
+             mock.patch.object(hbnscan.subprocess, "Popen", side_effect=stalled_child):
+            self.assertEqual(hbnscan.pdf_to_text(b"x" * (1024 * 1024)), "")
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_pdf_failed_child_does_not_return_partial_output(self):
+        process = FakeProcess(b"partial output", returncode=1)
+        with mock.patch.object(hbnscan, "PDFTOTEXT", "pdftotext"), \
+             mock.patch.object(hbnscan.subprocess, "Popen", return_value=process):
+            self.assertEqual(hbnscan.pdf_to_text(b"%PDF-1.4"), "")
+
     def test_html_still_goes_through_the_text_extractor(self):
         body = b"<html><body><p>Plain <b>story</b> text</p></body></html>"
         with mock.patch.object(hbnscan.hbnet, "open_url",
@@ -116,6 +136,11 @@ class FeedParsingTest(unittest.TestCase):
         items = hbnscan._parse_feed(text.encode("utf-16"), "https://e.test/feed")
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["title"], "Acme")
+
+    def test_plain_doctype_is_refused(self):
+        payload = b'<!DOCTYPE rss><rss version="2.0"><channel/></rss>'
+        with self.assertRaises(hbnscan.FeedError):
+            hbnscan._parse_feed(payload, "https://e.test/feed")
 
     def test_the_stdlib_fallback_parser_also_refuses_a_doctype(self):
         payload = (b'<?xml version="1.0"?><!DOCTYPE rss>'

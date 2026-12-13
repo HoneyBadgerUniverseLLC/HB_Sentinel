@@ -1,11 +1,11 @@
 # Changelog
 
-## 1.3.2 — 2026-12-12
+## 1.3.2 — 2026-12-13
 
 Maintenance and security hardening.
 
 - Strengthen redirect handling, including cross-origin requests and HTTP 303 responses.
-- Harden XML parsing and bound PDF extraction output.
+- Harden XML parsing and bound PDF extraction output and execution time.
 - Improve web session cookie and remote binding defaults.
 - Add regression coverage and make webhook test cleanup deterministic.
 
