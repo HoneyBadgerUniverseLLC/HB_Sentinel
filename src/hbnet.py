@@ -696,6 +696,13 @@ def open_url(url, purpose, timeout=15, headers=None, method=None, data=None,
                         "refusing an HTTPS to HTTP redirect for an authenticated request")
                 request_headers = _without_sensitive_headers(request_headers)
                 request_data = None
+            if exc.code == 303:
+                # 303 is See Other: the next hop is a retrieval, never a replay of the
+                # request body, so a POST (or any non-GET/HEAD method) becomes GET.
+                effective = (method or ("POST" if request_data is not None else "GET")).upper()
+                if effective not in ("GET", "HEAD"):
+                    method = "GET"
+                    request_data = None
             current = next_url
             continue
         except (OSError, http.client.HTTPException):

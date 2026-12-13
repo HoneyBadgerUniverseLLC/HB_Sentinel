@@ -297,12 +297,13 @@ class _RedirectRecorder(BaseHTTPRequestHandler):
         body = self.rfile.read(length) if length else b""
         self.server.requests.append({
             "path": self.path,
+            "method": self.command,
             "headers": {name.lower(): value for name, value in self.headers.items()},
             "body": body,
         })
 
-    def _redirect(self, location):
-        self.send_response(302)
+    def _redirect(self, location, code=302):
+        self.send_response(code)
         self.send_header("Location", location)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -325,6 +326,8 @@ class _RedirectRecorder(BaseHTTPRequestHandler):
         self._record()
         if self.path == "/redir-self":
             return self._redirect("/land")
+        if self.path == "/redir-303":
+            return self._redirect("/land", code=303)
         if self.path == "/redir-away":
             return self._redirect(self.server.redirect_to)
         self._send(b"ok")
@@ -377,3 +380,13 @@ class RedirectHeaderPolicyTest(unittest.TestCase):
         self.assertEqual(landed["body"], b"payload")
         self.assertEqual(landed["headers"].get("authorization"), "Bearer secret")
         self.assertEqual(landed["headers"].get("cookie"), "session=abc")
+
+    def test_303_redirect_retries_as_get_without_body(self):
+        url = f"http://127.0.0.1:{self.first.server_address[1]}/redir-303"
+        with hbnet.open_url(url, hbnet.PURPOSE_FEED, timeout=5, method="POST",
+                            data=b"payload", headers=dict(self.HEADERS)):
+            pass
+        landed = self.first.requests[-1]
+        self.assertEqual(landed["path"], "/land")
+        self.assertEqual(landed["method"], "GET")
+        self.assertEqual(landed["body"], b"")
