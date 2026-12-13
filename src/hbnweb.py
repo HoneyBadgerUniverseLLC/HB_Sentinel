@@ -95,6 +95,11 @@ def _log(line):
             SCAN["log"].append(text)
 
 
+def _env_flag(name):
+    """A boolean environment setting: 1/true/yes/on means enabled, anything else disabled."""
+    return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 # --------------------------------------------------------------------------- data access
 
 
@@ -540,6 +545,9 @@ class Handler(BaseHTTPRequestHandler):
     # Loopback is a trusted single-user context. A non-loopback bind is not: see serve().
     require_auth = False
     session_secret = b""
+    # The session cookie gets `Secure` only when the connection is known to be TLS-terminated;
+    # a Secure cookie over plain HTTP would be dropped by the browser and break sign-in.
+    secure = False
     _limiter_lock = threading.Lock()
 
     # -- helpers -----------------------------------------------------------------
@@ -649,11 +657,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _set_session_and_redirect(self):
         """Exchange a valid `?token=` for a cookie, then send the browser to a clean URL."""
+        secure = "; Secure" if getattr(self, "secure", False) else ""
         self.send_response(303)
         self.send_header("Location", "/")
         self.send_header("Set-Cookie",
                          f"{SESSION_COOKIE}={self._session_value()}; Path=/; HttpOnly; "
-                         f"SameSite=Strict; Max-Age={SESSION_TTL}")
+                         f"SameSite=Strict{secure}; Max-Age={SESSION_TTL}")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -1622,7 +1631,8 @@ if ("serviceWorker" in navigator) {
 # --------------------------------------------------------------------------- entry point
 
 
-def serve(host="127.0.0.1", port=8765, token=None, open_browser=True, quiet=False):
+def serve(host="127.0.0.1", port=8765, token=None, open_browser=True, quiet=False,
+          tls=False, allow_insecure_remote=False):
     """Start the web app. Returns the server so a caller can shut it down.
 
     Three access contexts, three policies:
@@ -1632,10 +1642,24 @@ def serve(host="127.0.0.1", port=8765, token=None, open_browser=True, quiet=Fals
       * remote    - the LAN policy plus a TLS-terminating reverse proxy in front
 
     Nothing here makes a plain-HTTP server on a public address safe; the token is a capability
-    check, not transport security.
+    check, not transport security. A non-loopback bind therefore refuses to start over plain
+    HTTP unless the operator explicitly opts in with `allow_insecure_remote` (or
+    `--allow-insecure-remote` / `HB_WEB_ALLOW_INSECURE_REMOTE=1`). When `tls` is set — the
+    port is served over TLS or behind a TLS-terminating proxy — the session cookie carries
+    `Secure`.
     """
     token = token or secrets.token_urlsafe(18)
     local = host in LOOPBACK_HOSTS
+    if not local and not tls:
+        print("[WARN] Bound to a non-loopback address without TLS. The token gates every "
+              "read and write, but the traffic is plain HTTP: anyone on the path can read "
+              "the token and the session cookie. Use TLS or a trusted reverse proxy.",
+              file=sys.stderr)
+        if not allow_insecure_remote:
+            print("[ERROR] refusing to serve plain HTTP on a non-loopback address. "
+                  "Set HB_WEB_ALLOW_INSECURE_REMOTE=1 or pass --allow-insecure-remote to "
+                  "accept the risk explicitly.", file=sys.stderr)
+            raise SystemExit(2)
     handler = type("BoundHandler", (Handler,), {
         "token": token,
         "allowed_hosts": {"127.0.0.1", "localhost", "::1", host.lower()},
@@ -1643,18 +1667,21 @@ def serve(host="127.0.0.1", port=8765, token=None, open_browser=True, quiet=Fals
         "quiet": quiet,
         "require_auth": not local,
         "session_secret": secrets.token_bytes(32),
+        "secure": tls,
     })
     httpd = ThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True
     url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}/"
     print(f"[INFO] {hbnscan.APP_NAME} web app on {url}")
-    print(f"[INFO] token: {token}")
+    if getattr(sys.stdout, "isatty", lambda: False)():
+        print(f"[INFO] token: {token}")
     if not local:
         print(f"[INFO] not loopback: open {url}?token=<token> once to sign in; "
               f"the cookie lasts {SESSION_TTL // 3600}h")
-        print("[WARN] Bound to a non-loopback address. The token gates every read and write, "
-              "but the traffic is plain HTTP: use TLS or a trusted reverse proxy if this "
-              "port is reachable beyond a network you control.")
+        if not tls:
+            print("[WARN] Bound to a non-loopback address. The token gates every read and "
+                  "write, but the traffic is plain HTTP: use TLS or a trusted reverse proxy "
+                  "if this port is reachable beyond a network you control.")
     stop_event = threading.Event()
     scheduler = threading.Thread(target=_scheduler_loop, args=(stop_event,), daemon=True,
                                  name="hb-scheduler")
@@ -1684,10 +1711,17 @@ def main(argv=None):
     # lingers as its alias, and this flag only silences per-request logging.
     parser.add_argument("--no-request-log", action="store_true",
                         help="do not log each HTTP request to stderr")
+    parser.add_argument("--tls", action="store_true",
+                        help="the port is served over TLS (or behind a TLS-terminating proxy)")
+    parser.add_argument("--allow-insecure-remote", action="store_true",
+                        help="serve plain HTTP on a non-loopback address anyway (not advised)")
     args = parser.parse_args(argv)
     hbnscan.bootstrap_home()
     serve(host=args.host, port=args.port, token=args.token,
-          open_browser=not args.no_browser, quiet=args.no_request_log)
+          open_browser=not args.no_browser, quiet=args.no_request_log,
+          tls=args.tls,
+          allow_insecure_remote=args.allow_insecure_remote or
+          _env_flag("HB_WEB_ALLOW_INSECURE_REMOTE"))
     return 0
 
 

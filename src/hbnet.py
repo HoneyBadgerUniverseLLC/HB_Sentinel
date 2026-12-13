@@ -67,6 +67,36 @@ MAX_URL_LENGTH = 4096
 MAX_REDIRECTS = 5
 REDIRECT_CODES = (301, 302, 303, 307, 308)
 
+# Headers that authenticate or carry a session and must never follow a cross-origin redirect.
+_SENSITIVE_HEADERS = ("authorization", "cookie", "proxy-authorization")
+
+
+def _has_sensitive_headers(headers):
+    """True when any header that authenticates a request is present and non-empty."""
+    for name, value in (headers or {}).items():
+        if name.lower() in _SENSITIVE_HEADERS and value:
+            return True
+    return False
+
+
+def _without_sensitive_headers(headers):
+    """A copy of `headers` with credentials and cookies removed."""
+    return {name: value for name, value in (headers or {}).items()
+            if name.lower() not in _SENSITIVE_HEADERS}
+
+
+def _origin(url):
+    """The (scheme, lowercased host, effective port) origin of `url`."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port is None:
+        port = 443 if parts.scheme.lower() == "https" else 80
+    return parts.scheme.lower(), host, port
+
 PURPOSE_FEED = "feed"
 PURPOSE_ARTICLE = "article"
 PURPOSE_AGGREGATOR = "aggregator"
@@ -632,6 +662,8 @@ def open_url(url, purpose, timeout=15, headers=None, method=None, data=None,
     """
     token = ensure_cancel(cancel) if cancel is not None else None
     current = url
+    request_headers = dict(headers or {})
+    request_data = data
     visited = []
     for _hop in range(max_redirects + 1):
         if token is not None:
@@ -639,8 +671,8 @@ def open_url(url, purpose, timeout=15, headers=None, method=None, data=None,
         target = validate_url(current, purpose)
         use_proxy = bool(_proxies_for(target.scheme))
         opener = _build_opener(target, use_proxy, token)
-        request = urllib.request.Request(target.url, data=data, headers=dict(headers or {}),
-                                         method=method)
+        request = urllib.request.Request(target.url, data=request_data,
+                                         headers=dict(request_headers), method=method)
         try:
             response = opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as exc:
@@ -651,9 +683,20 @@ def open_url(url, purpose, timeout=15, headers=None, method=None, data=None,
             visited.append(target.url)
             # A relative Location is resolved against the hop that produced it, and the next
             # loop iteration validates the result under the same purpose.
-            current = urljoin(target.url, location)
-            if current in visited:
+            next_url = urljoin(target.url, location)
+            if next_url in visited:
                 raise NetworkError("redirect loop") from None
+            if _origin(target.url) != _origin(next_url):
+                # Credentials and session state must not cross an origin boundary, and an
+                # authenticated request must not be downgraded to plain HTTP on the way.
+                if (target.scheme.lower() == "https"
+                        and urlsplit(next_url).scheme.lower() == "http"
+                        and _has_sensitive_headers(request_headers)):
+                    raise NetworkError(
+                        "refusing an HTTPS to HTTP redirect for an authenticated request")
+                request_headers = _without_sensitive_headers(request_headers)
+                request_data = None
+            current = next_url
             continue
         except (OSError, http.client.HTTPException):
             if token is not None and token.cancelled:
