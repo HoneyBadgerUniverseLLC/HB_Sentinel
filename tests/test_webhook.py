@@ -197,7 +197,19 @@ class SendNotificationsTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.conn = hbnscan.init_db()
-        self.addCleanup(self.conn.close)
+
+        def close_db_cleanly():
+            self.conn.close()
+            # Older CPython (3.8) can leave the WAL shared-memory sidecar behind
+            # after the last connection closes. Remove it explicitly so
+            # TemporaryDirectory.cleanup() cannot race a file that still exists.
+            for suffix in ("-wal", "-shm"):
+                try:
+                    (root / f"state.db{suffix}").unlink()
+                except FileNotFoundError:
+                    pass
+
+        self.addCleanup(close_db_cleanly)
         self.conn.execute(
             "INSERT INTO seen_items (item_hash, title, link, feed_url, flagged, summary, "
             "seen_at, category, severity, entities, action, facts, confidence, deep_read, "
