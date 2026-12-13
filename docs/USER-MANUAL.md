@@ -139,7 +139,7 @@ and secrets.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ HB SENTINEL     v1.3.1 | HB Sentinel | weighted triage, deep reads …      │
+│ HB SENTINEL     v1.3.2 | HB Sentinel | weighted triage, deep reads …      │
 │                                        ● IDLE | READY                    │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ ▶ Scan Now │ ■ Stop │ ⚙ Settings │ ⤓ Export │ More ▾        ▓▓▓ progress  │

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.2 — 2026-12-13
+
+Maintenance and security hardening.
+
+- Strengthen redirect handling, including cross-origin requests and HTTP 303 responses.
+- Harden XML parsing and bound PDF extraction output and execution time.
+- Improve web session cookie and remote binding defaults.
+- Add regression coverage and make webhook test cleanup deterministic.
+
+[Full comparison](https://github.com/HoneyBadgerUniverseLLC/HB_Sentinel/compare/v1.3.1...v1.3.2)
+
 ## 1.3.1 — 2026-12-05
 
 Preserve nested documentation in packaged runtimes, including the recovery evidence.

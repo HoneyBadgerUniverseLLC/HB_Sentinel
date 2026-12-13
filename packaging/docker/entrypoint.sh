@@ -30,7 +30,11 @@ case "$mode" in
     web)
         port="${PORT:-8765}"
         host="${HOST:-0.0.0.0}"
+        # The container binds beyond loopback by default and serves plain HTTP, which is the
+        # documented self-hosting model behind the compose port mapping or a reverse proxy.
+        # That is an explicit operator decision, so pass the opt-out that serve() requires.
         exec "$PYTHON" "$APP_DIR/hbnweb.py" --host "$host" --port "$port" \
+            --allow-insecure-remote \
             ${HB_WEB_TOKEN:+--token "$HB_WEB_TOKEN"} --no-browser "$@"
         ;;
     daemon) exec "$PYTHON" "$APP_DIR/hbnscan.py" --daemon "$@" ;;

@@ -1,6 +1,8 @@
 import email.message
 import io
 import subprocess
+import sys
+import time
 import tempfile
 import unittest
 import urllib.error
@@ -35,24 +37,27 @@ def http_error(code):
 
 class PdfExtractionTest(unittest.TestCase):
     def test_pdf_is_extracted_through_pdftotext(self):
-        completed = subprocess.CompletedProcess([], 0, stdout=b"Order 2026-11-12 text", stderr=b"")
+        raw = b"%PDF-1.7 body"
+        process = FakeProcess(b"Order 2026-11-12 text")
         with mock.patch.object(hbnscan.hbnet, "open_url",
-                               return_value=FakeResponse(b"%PDF-1.7 body", "application/pdf")), \
+                               return_value=FakeResponse(raw, "application/pdf")), \
              mock.patch.object(hbnscan, "PDFTOTEXT", "/usr/bin/pdftotext"), \
-             mock.patch.object(hbnscan.subprocess, "run", return_value=completed) as run:
+             mock.patch.object(hbnscan.subprocess, "Popen", return_value=process) as runner:
             text = hbnscan.fetch_article("https://e.test/order.pdf")
         self.assertEqual(text, "Order 2026-11-12 text")
-        argv = run.call_args.args[0]
+        argv = runner.call_args.args[0]
         self.assertEqual(argv[:2], ["/usr/bin/pdftotext", "-q"])
-        self.assertIsNone(run.call_args.kwargs.get("shell"))
+        self.assertEqual(runner.call_args.kwargs["stdin"], subprocess.PIPE)
+        self.assertEqual(runner.call_args.kwargs["stdout"], subprocess.PIPE)
+        self.assertEqual(bytes(process.stdin.data), raw)
 
     def test_pdf_detected_by_magic_when_the_server_lies_about_the_type(self):
-        completed = subprocess.CompletedProcess([], 0, stdout=b"filing text", stderr=b"")
+        process = FakeProcess(b"filing text")
         with mock.patch.object(hbnscan.hbnet, "open_url",
                                return_value=FakeResponse(b"%PDF-1.4 x",
                                                          "application/octet-stream")), \
              mock.patch.object(hbnscan, "PDFTOTEXT", "/usr/bin/pdftotext"), \
-             mock.patch.object(hbnscan.subprocess, "run", return_value=completed):
+             mock.patch.object(hbnscan.subprocess, "Popen", return_value=process):
             self.assertEqual(hbnscan.fetch_article("https://e.test/view"), "filing text")
 
     def test_pdf_without_pdftotext_returns_empty_and_says_so(self):
@@ -64,11 +69,86 @@ class PdfExtractionTest(unittest.TestCase):
         self.assertEqual(text, "")
         self.assertTrue(any("pdftotext" in line for line in lines))
 
+    def test_pdf_child_that_never_reads_input_is_timed_out(self):
+        real_popen = subprocess.Popen
+        def stalled_child(_argv, **kwargs):
+            return real_popen([sys.executable, "-c", "import time; time.sleep(60)"], **kwargs)
+
+        start = time.monotonic()
+        with mock.patch.object(hbnscan, "PDFTOTEXT", "pdftotext"), \
+             mock.patch.object(hbnscan, "FETCH_CMD_TIMEOUT", 1), \
+             mock.patch.object(hbnscan.subprocess, "Popen", side_effect=stalled_child):
+            self.assertEqual(hbnscan.pdf_to_text(b"x" * (1024 * 1024)), "")
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_pdf_failed_child_does_not_return_partial_output(self):
+        process = FakeProcess(b"partial output", returncode=1)
+        with mock.patch.object(hbnscan, "PDFTOTEXT", "pdftotext"), \
+             mock.patch.object(hbnscan.subprocess, "Popen", return_value=process):
+            self.assertEqual(hbnscan.pdf_to_text(b"%PDF-1.4"), "")
+
     def test_html_still_goes_through_the_text_extractor(self):
         body = b"<html><body><p>Plain <b>story</b> text</p></body></html>"
         with mock.patch.object(hbnscan.hbnet, "open_url",
                                return_value=FakeResponse(body)):
             self.assertIn("Plain story text", hbnscan.fetch_article("https://e.test/a"))
+
+    def test_pdf_output_is_streamed_and_the_child_stopped_when_oversized(self):
+        process = FakeProcess(b"x" * (hbnscan.PDFTOTEXT_MAX_BYTES + 4096))
+        with mock.patch.object(hbnscan.hbnet, "open_url",
+                               return_value=FakeResponse(b"%PDF-1.4 x", "application/pdf")), \
+             mock.patch.object(hbnscan, "PDFTOTEXT", "/usr/bin/pdftotext"), \
+             mock.patch.object(hbnscan.subprocess, "Popen", return_value=process):
+            text = hbnscan.fetch_article("https://e.test/order.pdf")
+        self.assertTrue(process.killed, "an oversized pdftotext run must be stopped, not drained")
+        self.assertLessEqual(len(text), hbnscan.MAX_ARTICLE_CHARS)
+        self.assertGreater(len(text), 0)
+
+
+class FeedParsingTest(unittest.TestCase):
+    """The feed parser must refuse DTD/entity declarations whatever the document encoding."""
+
+    def test_a_doctype_with_an_external_entity_is_refused(self):
+        payload = (b'<?xml version="1.0"?>'
+                   b'<!DOCTYPE rss [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+                   b'<rss version="2.0"><channel><title>t</title>'
+                   b'<item><title>&xxe;</title><link>https://e.test/1</link></item>'
+                   b'</channel></rss>')
+        with self.assertRaises(hbnscan.FeedError) as caught:
+            hbnscan._parse_feed(payload, "https://e.test/feed")
+        self.assertIn("DTD/entity", str(caught.exception))
+
+    def test_a_doctype_is_refused_even_in_utf16(self):
+        text = ('<?xml version="1.0" encoding="utf-16"?>'
+                '<!DOCTYPE rss [<!ENTITY xxe "boom">]>'
+                '<rss version="2.0"><channel><title>t</title>'
+                '<item><title>&xxe;</title><link>https://e.test/1</link></item>'
+                '</channel></rss>')
+        with self.assertRaises(hbnscan.FeedError) as caught:
+            hbnscan._parse_feed(text.encode("utf-16"), "https://e.test/feed")
+        self.assertIn("DTD/entity", str(caught.exception))
+
+    def test_a_valid_utf16_feed_still_parses(self):
+        text = ('<?xml version="1.0" encoding="utf-16"?>'
+                '<rss version="2.0"><channel><title>t</title>'
+                '<item><title>Acme</title><link>https://e.test/1</link></item>'
+                '</channel></rss>')
+        items = hbnscan._parse_feed(text.encode("utf-16"), "https://e.test/feed")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Acme")
+
+    def test_plain_doctype_is_refused(self):
+        payload = b'<!DOCTYPE rss><rss version="2.0"><channel/></rss>'
+        with self.assertRaises(hbnscan.FeedError):
+            hbnscan._parse_feed(payload, "https://e.test/feed")
+
+    def test_the_stdlib_fallback_parser_also_refuses_a_doctype(self):
+        payload = (b'<?xml version="1.0"?><!DOCTYPE rss>'
+                   b'<rss version="2.0"><channel><title>t</title></channel></rss>')
+        with mock.patch.object(hbnscan, "_safe_ET", None):
+            with self.assertRaises(hbnscan.FeedError) as caught:
+                hbnscan._parse_feed(payload, "https://e.test/feed")
+        self.assertIn("DTD/entity", str(caught.exception))
 
 
 class _Sink:

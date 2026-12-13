@@ -4,5 +4,5 @@ Kept free of imports so the packaging scripts can read it without importing the 
 (which loads `.env` and touches the filesystem).
 """
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 APP_NAME = "HB Sentinel"

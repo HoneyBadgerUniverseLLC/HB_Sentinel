@@ -1,4 +1,5 @@
 """Web access policy: loopback is trusted, anything else must present the token."""
+import io
 import json
 import tempfile
 import threading
@@ -109,6 +110,14 @@ class RemoteAccessTest(unittest.TestCase):
         status, body, _headers = self.request("/api/signals", cookie=pair)
         self.assertEqual(status, 200, body)
 
+    def test_a_plain_http_session_cookie_is_not_marked_secure(self):
+        status, _body, headers = self.request(f"/?token={self.TOKEN}")
+        self.assertEqual(status, 303)
+        cookie = headers.get("Set-Cookie", "")
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertNotIn("Secure", cookie,
+                         "Secure on plain HTTP would make the browser drop the session")
+
     def test_a_wrong_token_does_not_produce_a_session(self):
         status, page, headers = self.request("/?token=wrong")
         self.assertEqual(status, 200)
@@ -194,6 +203,103 @@ class ServiceWorkerTest(unittest.TestCase):
     def test_the_worker_does_not_cache_responses_marked_no_store(self):
         self.assertIn("no-store", hbnweb.SERVICE_WORKER)
         self.assertIn("cacheable", hbnweb.SERVICE_WORKER)
+
+
+class SecureSessionCookieTest(unittest.TestCase):
+    """A TLS-terminated server marks its session cookie Secure."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.patches = [
+            mock.patch.object(hbnscan, "DB_PATH", root / "state.db"),
+            mock.patch.object(hbnscan, "SETTINGS_PATH", root / "settings.json"),
+            mock.patch.object(hbnscan, "load_feeds", return_value=[]),
+            mock.patch.object(hbnscan, "load_watchlist", return_value=[]),
+            mock.patch.object(hbnscan, "load_topics", return_value=[]),
+            mock.patch.object(hbnscan, "deepseek_configured", return_value=False),
+        ]
+        for patch in self.patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        hbnscan.init_db().close()
+        handler = type("TlsHandler", (hbnweb.Handler,), {
+            "token": "tls-token-456",
+            "allowed_hosts": {"127.0.0.1", "localhost", "::1"},
+            "allow_ip_hosts": False,
+            "quiet": True,
+            "require_auth": True,
+            "session_secret": b"0123456789abcdef0123456789abcdef",
+            "secure": True,
+        })
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.httpd.daemon_threads = True
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def test_the_secure_session_cookie_carries_secure_and_samesite(self):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/?token=tls-token-456")
+        opener = urllib.request.build_opener(_NoRedirect)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            opener.open(req, timeout=5)
+        cookie = caught.exception.headers.get("Set-Cookie", "")
+        self.assertIn("Secure", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertIn("HttpOnly", cookie)
+
+
+class _StoppingServer:
+    """Stands in for the HTTP server so serve() can be exercised without binding a socket."""
+
+    daemon_threads = True
+
+    def __init__(self, *_args, **_kwargs):
+        self.closed = False
+
+    def serve_forever(self):
+        raise KeyboardInterrupt
+
+    def server_close(self):
+        self.closed = True
+
+
+class ServePolicyTest(unittest.TestCase):
+    def test_plain_http_on_a_non_loopback_host_refuses_to_start(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SystemExit) as caught:
+                hbnweb.serve(host="0.0.0.0", port=0, open_browser=False)
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("refusing", err.getvalue())
+
+    def test_plain_http_on_a_non_loopback_host_serves_after_an_explicit_opt_out(self):
+        with mock.patch.object(hbnweb, "ThreadingHTTPServer", _StoppingServer), \
+             mock.patch("sys.stdout", new_callable=io.StringIO), \
+             mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            hbnweb.serve(host="0.0.0.0", port=0, open_browser=False,
+                         allow_insecure_remote=True)
+        self.assertIn("plain HTTP", err.getvalue())
+
+    def test_startup_does_not_print_the_token_when_stdout_is_not_a_tty(self):
+        with mock.patch.object(hbnweb, "ThreadingHTTPServer", _StoppingServer), \
+             mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            hbnweb.serve(host="127.0.0.1", port=0, token="secret-token",
+                         open_browser=False)
+        self.assertIn("web app on", out.getvalue())
+        self.assertNotIn("secret-token", out.getvalue())
+
+    def test_startup_prints_the_token_when_stdout_is_a_tty(self):
+        class _Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        with mock.patch.object(hbnweb, "ThreadingHTTPServer", _StoppingServer), \
+             mock.patch("sys.stdout", new_callable=_Tty) as out:
+            hbnweb.serve(host="127.0.0.1", port=0, token="secret-token",
+                         open_browser=False)
+        self.assertIn("token: secret-token", out.getvalue())
 
 
 if __name__ == "__main__":

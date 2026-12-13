@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-HB Sentinel v1.3.1 - Core Engine
+HB Sentinel v1.3.2 - Core Engine
 
 An RSS/Atom assessment toolkit. One scan collects items, grades them, optionally verifies the
 flagged ones against their article, and writes a digest:
@@ -41,6 +41,11 @@ import urllib.error
 import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
+try:
+    import defusedxml.ElementTree as _safe_ET
+except ImportError:                                        # pragma: no cover - exercised only
+    _safe_ET = None                                        # when defusedxml is unavailable
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
 import html
@@ -155,6 +160,8 @@ MAX_FEED_BYTES = 8 * 1024 * 1024
 GOOGLE_BATCHEXECUTE_MAX_BYTES = 2 * 1024 * 1024
 MAX_ARTICLE_BYTES = 2 * 1024 * 1024
 MAX_ARTICLE_CHARS = 6000
+# pdftotext output is streamed and capped; only MAX_ARTICLE_CHARS of it are ever kept.
+PDFTOTEXT_MAX_BYTES = 64 * 1024
 MAX_NEW_PER_FEED = 25
 MAX_DEEP_READS = 3  # Balanced profile; Thorough raises this to 8 in .env
 MAX_BRIEF_SIGNALS = 30
@@ -3543,14 +3550,54 @@ def _read_capped(resp, limit=MAX_FEED_BYTES, cancel=None):
         raise FeedError(str(exc)) from None
 
 
-def _parse_feed(raw, source):
-    # RSS/Atom never needs a DTD; refusing one blocks entity-expansion bombs.
-    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
-        raise FeedError(f"{source}: DTD/entity declarations are not allowed")
+class _DtdOrEntity(Exception):
+    """Sentinel raised by the expat guard when a DTD/entity declaration is present."""
+
+
+def _forbid_declaration(*_args):
+    raise _DtdOrEntity("DTD/entity declaration")
+
+
+def _assert_no_dtd_or_entities(raw):
+    """Reject DTD and entity declarations, regardless of the document encoding.
+
+    Expat understands the XML encoding rules (BOMs and `encoding=` declarations), so it finds
+    `<!DOCTYPE ...>` even when the bytes are UTF-16 and an ASCII byte search would miss it.
+    External entities are refused outright; a malformed document is left for the real parse,
+    which reports it through `FeedError`.
+    """
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = _forbid_declaration
+    parser.EntityDeclHandler = _forbid_declaration
+    parser.ExternalEntityRefHandler = lambda *args: 0
     try:
-        root = ET.fromstring(raw)
-    except ET.ParseError as exc:
-        raise FeedError(f"{source}: malformed XML ({exc})") from exc
+        parser.Parse(raw, True)
+    except _DtdOrEntity:
+        raise
+    except expat.ExpatError:
+        pass
+
+
+def _parse_feed(raw, source):
+    # RSS/Atom never needs a DTD or custom entities. Rejecting them blocks entity-expansion
+    # bombs for every encoding, instead of grepping for ASCII byte strings that UTF-16 (or any
+    # other encoding) can trivially hide.
+    if _safe_ET is not None:
+        try:
+            root = _safe_ET.fromstring(raw, forbid_dtd=True)
+        except ValueError as exc:
+            raise FeedError(f"{source}: DTD/entity declarations are not allowed") from exc
+        except ET.ParseError as exc:
+            raise FeedError(f"{source}: malformed XML ({exc})") from exc
+    else:
+        try:
+            _assert_no_dtd_or_entities(raw)
+        except _DtdOrEntity as exc:
+            raise FeedError(f"{source}: DTD/entity declarations are not allowed") from exc
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError as exc:
+            raise FeedError(f"{source}: malformed XML ({exc})") from exc
 
     items = []
     for item in root.findall(".//item"):
@@ -3701,18 +3748,85 @@ def _looks_like_pdf(raw, content_type, url):
 
 
 def pdf_to_text(raw):
-    """Extract text from a PDF with the host's `pdftotext`, or return "" when it is absent."""
+    """Extract text from a PDF with the host's `pdftotext`, or return "" when it is absent.
+
+    `pdftotext` output is streamed through a bounded reader instead of being buffered whole:
+    a PDF that expands to an enormous text dump stops the child once the budget is crossed,
+    and only the readable prefix is returned.
+    """
     if not PDFTOTEXT:
         return ""
+    timeout = max(5, FETCH_CMD_TIMEOUT)
     try:
-        proc = subprocess.run([PDFTOTEXT, "-q", "-", "-"], input=raw,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              timeout=max(5, FETCH_CMD_TIMEOUT), check=False)
+        proc = subprocess.Popen([PDFTOTEXT, "-q", "-", "-"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return ""
-    if proc.returncode != 0:
+    timed_out = threading.Event()
+
+    def stop_child():
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    def expire():
+        timed_out.set()
+        stop_child()
+
+    def feed_input():
+        try:
+            proc.stdin.write(raw)
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except (OSError, ValueError):
+                pass
+
+    watchdog = threading.Timer(timeout, expire)
+    watchdog.daemon = True
+    writer = threading.Thread(target=feed_input, daemon=True)
+    chunks = []
+    total = 0
+    capped = False
+    watchdog.start()
+    writer.start()
+    try:
+        while total < PDFTOTEXT_MAX_BYTES:
+            chunk = proc.stdout.read(min(4096, PDFTOTEXT_MAX_BYTES - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total == PDFTOTEXT_MAX_BYTES:
+            capped = True
+            stop_child()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            expire()
+            proc.wait(timeout=1)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        stop_child()
         return ""
-    text = proc.stdout.decode("utf-8", errors="replace")
+    finally:
+        watchdog.cancel()
+        writer.join(timeout=1)
+        try:
+            proc.stdout.close()
+        except (OSError, ValueError):
+            pass
+        if proc.returncode is None:
+            stop_child()
+            try:
+                proc.wait(timeout=1)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    if timed_out.is_set() or (proc.returncode != 0 and not capped):
+        return ""
+    text = b"".join(chunks).decode("utf-8", errors="replace")
     return " ".join(text.split())[:MAX_ARTICLE_CHARS]
 
 

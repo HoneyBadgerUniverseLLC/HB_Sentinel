@@ -164,6 +164,21 @@ class RedirectTest(unittest.TestCase):
             with self.assertRaises(hbnet.NetworkError):
                 hbnet.open_url("https://example.com/x", hbnet.PURPOSE_ARTICLE)
 
+    def test_an_authenticated_request_is_not_downgraded_to_plain_http(self):
+        secure = hbnet.Target("https://example.com/x", "https", "example.com", 443,
+                              "93.184.216.34", "global")
+        plain = hbnet.Target("http://example.com/x", "http", "example.com", 80,
+                             "93.184.216.34", "global")
+        with mock.patch.object(hbnet, "validate_url", side_effect=[secure, plain]), \
+             mock.patch.object(hbnet, "_proxies_for", return_value=None), \
+             mock.patch.object(hbnet, "_build_opener") as builder:
+            builder.return_value.open = mock.Mock(
+                side_effect=self.http_error(302, "http://example.com/x"))
+            with self.assertRaises(hbnet.NetworkError) as caught:
+                hbnet.open_url("https://example.com/x", hbnet.PURPOSE_FEED,
+                               headers={"Authorization": "Bearer secret"})
+        self.assertIn("HTTPS to HTTP", str(caught.exception))
+
 
 class ResponseCapTest(unittest.TestCase):
     class Fake:
@@ -267,3 +282,111 @@ class LiveConnectionTest(unittest.TestCase):
         with hbnet.open_url(self.url("/big"), hbnet.PURPOSE_FEED, timeout=5) as response:
             with self.assertRaises(hbnet.NetworkError):
                 hbnet.read_capped(response, 1024)
+
+
+class _RedirectRecorder(BaseHTTPRequestHandler):
+    """Two endpoints: redirect to the same origin, or to a different one, while recording."""
+
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_args):
+        pass
+
+    def _record(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        self.server.requests.append({
+            "path": self.path,
+            "method": self.command,
+            "headers": {name.lower(): value for name, value in self.headers.items()},
+            "body": body,
+        })
+
+    def _redirect(self, location, code=302):
+        self.send_response(code)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _send(self, body):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):                                        # noqa: N802
+        self._record()
+        if self.path == "/redir-self":
+            return self._redirect("/land")
+        if self.path == "/redir-away":
+            return self._redirect(self.server.redirect_to)
+        self._send(b"ok")
+
+    def do_POST(self):                                       # noqa: N802
+        self._record()
+        if self.path == "/redir-self":
+            return self._redirect("/land")
+        if self.path == "/redir-303":
+            return self._redirect("/land", code=303)
+        if self.path == "/redir-away":
+            return self._redirect(self.server.redirect_to)
+        self._send(b"ok")
+
+
+class RedirectHeaderPolicyTest(unittest.TestCase):
+    """Credentials, cookies and bodies must not follow a cross-origin redirect."""
+
+    HEADERS = {
+        "Authorization": "Bearer secret",
+        "Cookie": "session=abc",
+        "Proxy-Authorization": "Basic cDpw",
+        "X-Custom": "keep",
+    }
+
+    def setUp(self):
+        self.first = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectRecorder)
+        self.second = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectRecorder)
+        self.first.daemon_threads = True
+        self.second.daemon_threads = True
+        self.first.requests = []
+        self.second.requests = []
+        self.first.redirect_to = f"http://127.0.0.1:{self.second.server_address[1]}/land"
+        threading.Thread(target=self.first.serve_forever, daemon=True).start()
+        threading.Thread(target=self.second.serve_forever, daemon=True).start()
+        self.addCleanup(self.first.server_close)
+        self.addCleanup(self.second.server_close)
+        self.addCleanup(self.first.shutdown)
+        self.addCleanup(self.second.shutdown)
+
+    def test_cross_origin_redirect_drops_credentials_cookies_and_body(self):
+        url = f"http://127.0.0.1:{self.first.server_address[1]}/redir-away"
+        with hbnet.open_url(url, hbnet.PURPOSE_FEED, timeout=5, method="POST",
+                            data=b"payload", headers=dict(self.HEADERS)):
+            pass
+        landed = self.second.requests[-1]
+        self.assertEqual(landed["path"], "/land")
+        self.assertEqual(landed["body"], b"")
+        for name in ("authorization", "cookie", "proxy-authorization"):
+            self.assertNotIn(name, landed["headers"], name)
+        self.assertEqual(landed["headers"].get("x-custom"), "keep")
+
+    def test_same_origin_redirect_keeps_headers_and_body(self):
+        url = f"http://127.0.0.1:{self.first.server_address[1]}/redir-self"
+        with hbnet.open_url(url, hbnet.PURPOSE_FEED, timeout=5, method="POST",
+                            data=b"payload", headers=dict(self.HEADERS)):
+            pass
+        landed = self.first.requests[-1]
+        self.assertEqual(landed["path"], "/land")
+        self.assertEqual(landed["body"], b"payload")
+        self.assertEqual(landed["headers"].get("authorization"), "Bearer secret")
+        self.assertEqual(landed["headers"].get("cookie"), "session=abc")
+
+    def test_303_redirect_retries_as_get_without_body(self):
+        url = f"http://127.0.0.1:{self.first.server_address[1]}/redir-303"
+        with hbnet.open_url(url, hbnet.PURPOSE_FEED, timeout=5, method="POST",
+                            data=b"payload", headers=dict(self.HEADERS)):
+            pass
+        landed = self.first.requests[-1]
+        self.assertEqual(landed["path"], "/land")
+        self.assertEqual(landed["method"], "GET")
+        self.assertEqual(landed["body"], b"")
