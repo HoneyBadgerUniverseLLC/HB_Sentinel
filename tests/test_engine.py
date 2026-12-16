@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -111,6 +112,185 @@ class MigrationTest(DatabaseCase):
             self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0], 1)
         finally:
             copy.close()
+
+
+class BackupSafetyTest(DatabaseCase):
+    """A backup must never clobber a good destination with a partial copy."""
+
+    def _existing_backup(self):
+        path = Path(self.directory.name) / "previous.db"
+        prior = sqlite3.connect(str(path))
+        prior.execute("CREATE TABLE marker (value TEXT)")
+        prior.execute("INSERT INTO marker VALUES ('previous-good')")
+        prior.commit()
+        prior.close()
+        return path
+
+    def test_a_successful_backup_atomically_replaces_the_destination(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = self._existing_backup()
+        target = hbnscan.backup_database(destination)
+        copy = sqlite3.connect(str(target))
+        try:
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0], 1)
+            with self.assertRaises(sqlite3.OperationalError):
+                copy.execute("SELECT * FROM marker")
+        finally:
+            copy.close()
+
+    def test_a_failed_replace_preserves_the_previous_destination(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = self._existing_backup()
+        with mock.patch.object(hbnscan.os, "replace", side_effect=OSError("read-only")):
+            with self.assertRaisesRegex(OSError, "read-only"):
+                hbnscan.backup_database(destination, conn=conn)
+        copy = sqlite3.connect(str(destination))
+        try:
+            self.assertEqual(copy.execute("SELECT value FROM marker").fetchone()[0],
+                             "previous-good")
+        finally:
+            copy.close()
+
+    def test_a_failed_validation_preserves_the_previous_destination(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = self._existing_backup()
+        with mock.patch.object(hbnscan, "_validate_backup",
+                               side_effect=sqlite3.DatabaseError("corrupt")):
+            with self.assertRaisesRegex(sqlite3.DatabaseError, "corrupt"):
+                hbnscan.backup_database(destination, conn=conn)
+        copy = sqlite3.connect(str(destination))
+        try:
+            self.assertEqual(copy.execute("SELECT value FROM marker").fetchone()[0],
+                             "previous-good")
+        finally:
+            copy.close()
+
+    def test_failures_leave_no_staging_files_behind(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = Path(self.directory.name) / "copy.db"
+        with mock.patch.object(hbnscan, "_validate_backup",
+                               side_effect=sqlite3.DatabaseError("corrupt")):
+            with self.assertRaises(sqlite3.DatabaseError):
+                hbnscan.backup_database(destination, conn=conn)
+        leftovers = list(Path(self.directory.name).glob(".copy.db.*.tmp"))
+        self.assertEqual(leftovers, [])
+
+    def test_an_invalid_destination_directory_is_reported(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        blocker = Path(self.directory.name) / "not-a-directory"
+        blocker.write_text("file", encoding="utf-8")
+        with self.assertRaisesRegex(OSError, "Cannot create backup directory"):
+            hbnscan.backup_database(blocker / "copy.db", conn=conn)
+
+    def test_staged_copy_is_validated_against_the_source_schema(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = Path(self.directory.name) / "copy.db"
+        with mock.patch.object(hbnscan, "_validate_backup") as validate:
+            hbnscan.backup_database(destination, conn=conn)
+        self.assertTrue(validate.called)
+
+    def test_an_interrupted_copy_preserves_the_previous_destination(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = self._existing_backup()
+
+        class FailingBackup(sqlite3.Connection):
+            def backup(self, target, *args, **kwargs):
+                raise sqlite3.DatabaseError("interrupted")
+
+        failing = sqlite3.connect(str(self.db_path), factory=FailingBackup)
+        self.addCleanup(failing.close)
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "interrupted"):
+            hbnscan.backup_database(destination, conn=failing)
+        copy = sqlite3.connect(str(destination))
+        try:
+            self.assertEqual(copy.execute("SELECT value FROM marker").fetchone()[0],
+                             "previous-good")
+        finally:
+            copy.close()
+
+    def test_a_symlink_destination_to_the_source_is_refused(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        link = Path(self.directory.name) / "alias.db"
+        try:
+            link.symlink_to(self.db_path)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        with self.assertRaises(ValueError):
+            hbnscan.backup_database(link, conn=conn)
+
+    def test_a_symlink_destination_is_replaced_not_followed(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        real = Path(self.directory.name) / "other.db"
+        real.write_text("keep me", encoding="utf-8")
+        link = Path(self.directory.name) / "alias.db"
+        try:
+            link.symlink_to(real)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        target = hbnscan.backup_database(link, conn=conn)
+        self.assertFalse(link.is_symlink(), "the symlink must be replaced by a regular file")
+        self.assertEqual(real.read_text(encoding="utf-8"), "keep me")
+        copy = sqlite3.connect(str(target))
+        try:
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0], 1)
+        finally:
+            copy.close()
+
+    def test_concurrent_backups_to_distinct_destinations_are_both_complete(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        first = Path(self.directory.name) / "first.db"
+        second = Path(self.directory.name) / "second.db"
+        barrier = threading.Barrier(2)
+
+        def run(destination):
+            barrier.wait()
+            hbnscan.backup_database(destination)
+
+        threads = [threading.Thread(target=run, args=(first,)),
+                   threading.Thread(target=run, args=(second,))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        for path in (first, second):
+            copy = sqlite3.connect(str(path))
+            try:
+                self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0],
+                                 1)
+            finally:
+                copy.close()
+
+    def test_concurrent_backups_to_the_same_destination_stay_valid(self):
+        conn = self.connect()
+        self.add_signal(conn, "Acme")
+        destination = Path(self.directory.name) / "shared.db"
+        barrier = threading.Barrier(2)
+
+        def run():
+            barrier.wait()
+            hbnscan.backup_database(destination)
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        copy = sqlite3.connect(str(destination))
+        try:
+            self.assertEqual(copy.execute("SELECT COUNT(*) FROM seen_items").fetchone()[0], 1)
+        finally:
+            copy.close()
+        self.assertEqual(list(Path(self.directory.name).glob(".shared.db.*.tmp")), [])
 
 
 class RankingTest(DatabaseCase):

@@ -148,6 +148,21 @@ def normalise_modes(root, executables=()):
         path.chmod(0o755 if path in executables else 0o644)
 
 
+# Shared POSIX preamble for every packaged launcher. It honours any explicit override first;
+# otherwise it keeps an existing hb-briefing directory (so an upgrade never splits or strands
+# user state) and only points a fresh install at the canonical hb-sentinel directory.
+_HOME_ENV_PREAMBLE = (
+    'if (case "${HB_SENTINEL_HOME:-}${HB_BRIEFING_HOME:-}${WATCHDOG_HOME:-}" in *[![:space:]]*) exit 1;; esac); then\n'
+    '  _legacy="${XDG_DATA_HOME:-$HOME/.local/share}/hb-briefing"\n'
+    '  if [ -d "$_legacy" ]; then\n'
+    '    export HB_BRIEFING_HOME="$_legacy"\n'
+    '  else\n'
+    '    export HB_SENTINEL_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/hb-sentinel"\n'
+    '  fi\n'
+    'fi\n'
+)
+
+
 def launcher(kind, install_dir):
     """A POSIX launcher that keeps user state out of the install directory."""
     commands = {
@@ -166,12 +181,12 @@ def launcher(kind, install_dir):
                   'echo "HB Sentinel needs tkinter: install python3-tk (Debian/Ubuntu), '
                   'python3-tkinter (Fedora) or tk (Arch)." >&2; exit 1; }\n')
     return (f'#!/bin/sh\n'
-            f'# HB Sentinel launcher. User state lives in HB_BRIEFING_HOME, never in '
-            f'{install_dir}.\n'
+            f'# HB Sentinel launcher. User state never lives in {install_dir}: the canonical\n'
+            f'# HB_SENTINEL_HOME wins, then the retained HB_BRIEFING_HOME/WATCHDOG_HOME '
+            f'aliases.\n'
             f'set -e\n'
             f'{guard}'
-            f': "${{HB_BRIEFING_HOME:=${{XDG_DATA_HOME:-$HOME/.local/share}}/hb-briefing}}"\n'
-            f'export HB_BRIEFING_HOME\n'
+            f'{_HOME_ENV_PREAMBLE}'
             f'exec {interpreter} {install_dir}/{script} "$@"\n')
 
 
@@ -519,8 +534,7 @@ def build_appimage():
     (appdir / "AppRun").write_text(
         "#!/bin/sh\n"
         'HERE=$(dirname "$(readlink -f "$0")")\n'
-        'export HB_BRIEFING_HOME="${HB_BRIEFING_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}'
-        '/hb-briefing}"\n'
+        + _HOME_ENV_PREAMBLE +
         'exec "$HERE/usr/bin/hb-briefing" "$@"\n', encoding="utf-8")
     (appdir / "AppRun").chmod(0o755)
     tool = _tool("appimagetool", APPIMAGE_URL, BUILD)
