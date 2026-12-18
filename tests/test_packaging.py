@@ -4,7 +4,9 @@ These checks fail on the mistakes that are invisible until a user installs the r
 missing from the payload, a version that disagrees with the tag, a template placeholder left
 unfilled.
 """
+import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -85,6 +87,21 @@ class RecipeTest(unittest.TestCase):
         for placeholder in ("@VERSION@", "@SHA256@"):
             self.assertIn(placeholder, formula)
 
+    def test_homebrew_formula_uses_the_checksum_matched_release_asset(self):
+        formula = (ROOT / "packaging" / "macos" / "hb-briefing.rb").read_text(encoding="utf-8")
+        self.assertIn("/releases/download/v@VERSION@/hb-briefing-@VERSION@.tar.gz", formula)
+        self.assertNotIn("0" * 64, formula)
+
+    @unittest.skipIf(os.name == "nt", "POSIX launcher")
+    def test_whitespace_only_overrides_do_not_leave_state_in_install_dir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(os.environ, HOME=directory, XDG_DATA_HOME=directory,
+                       HB_SENTINEL_HOME="  ", HB_BRIEFING_HOME=" ", WATCHDOG_HOME=" ")
+            output = subprocess.check_output(
+                ["/bin/sh", "-c", build._HOME_ENV_PREAMBLE + 'printf "%s" "$HB_SENTINEL_HOME"'],
+                env=env, text=True)
+            self.assertEqual(output, str(Path(directory) / "hb-sentinel"))
+
     def test_desktop_entries_point_at_installed_commands(self):
         for name in ("hb-briefing.desktop", "hb-briefing-web.desktop"):
             text = (ROOT / "packaging" / "linux" / name).read_text(encoding="utf-8")
@@ -108,6 +125,15 @@ class RecipeTest(unittest.TestCase):
         self.assertIn("/usr/lib/hb-briefing/hbnscan_gui.py", script)
         self.assertIn("tkinter", script, "the launcher must explain a missing tkinter")
         self.assertTrue(script.startswith("#!/bin/sh"))
+
+    def test_launchers_prefer_the_canonical_state_variable(self):
+        script = build.launcher("cli", "/usr/lib/hb-briefing")
+        self.assertIn("HB_SENTINEL_HOME", script)
+        # An existing legacy directory must be kept; a fresh install uses hb-sentinel.
+        self.assertIn('_legacy="${XDG_DATA_HOME:-$HOME/.local/share}/hb-briefing"', script)
+        self.assertIn('export HB_SENTINEL_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/hb-sentinel"',
+                      script)
+        self.assertIn("export HB_BRIEFING_HOME=\"$_legacy\"", script)
 
 
 if __name__ == "__main__":

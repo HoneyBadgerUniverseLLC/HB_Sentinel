@@ -1,4 +1,4 @@
-# HB Briefing - self-hosted container
+# HB Sentinel - self-hosted container
 #
 # The web app is the entry point: one port, one volume, no desktop dependencies. The same image
 # also carries the CLI and the terminal UI, so `docker compose run --rm briefing scan` works.
