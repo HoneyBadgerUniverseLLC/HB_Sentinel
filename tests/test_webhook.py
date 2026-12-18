@@ -186,30 +186,10 @@ class SendNotificationsTest(unittest.TestCase):
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.addCleanup(self.httpd.server_close)
         self.addCleanup(self.httpd.shutdown)
-        import tempfile
-        from pathlib import Path
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        root = Path(self.directory.name)
-        for name, value in (("DB_PATH", root / "state.db"),
-                            ("SETTINGS_PATH", root / "settings.json")):
-            patch = mock.patch.object(hbnscan, name, value)
-            patch.start()
-            self.addCleanup(patch.stop)
-        self.conn = hbnscan.init_db()
-
-        def close_db_cleanly():
-            self.conn.close()
-            # Older CPython (3.8) can leave the WAL shared-memory sidecar behind
-            # after the last connection closes. Remove it explicitly so
-            # TemporaryDirectory.cleanup() cannot race a file that still exists.
-            for suffix in ("-wal", "-shm"):
-                try:
-                    (root / f"state.db{suffix}").unlink()
-                except FileNotFoundError:
-                    pass
-
-        self.addCleanup(close_db_cleanly)
+        # These tests cover notification queue behavior, not on-disk SQLite
+        # journaling. Use the real schema without a WAL sidecar to clean up.
+        self.conn = hbnscan.connect(":memory:")
+        self.addCleanup(self.conn.close)
         self.conn.execute(
             "INSERT INTO seen_items (item_hash, title, link, feed_url, flagged, summary, "
             "seen_at, category, severity, entities, action, facts, confidence, deep_read, "
@@ -218,7 +198,7 @@ class SendNotificationsTest(unittest.TestCase):
             "'2026-11-13T10:00:00','litigation','high','{}','','[]',0.9,1,0,'2026-11-12',"
             "'heuristic','core')")
         self.conn.commit()
-        self.settings = dict(hbnscan.load_settings(), notify_enabled=True,
+        self.settings = dict(hbnscan.DEFAULT_SETTINGS, notify_enabled=True,
                              notify_min_severity="high")
 
     def env(self, status=200, url=None):
