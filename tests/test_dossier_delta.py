@@ -287,8 +287,13 @@ class ResearchPackageTest(unittest.TestCase):
     def test_the_package_is_deterministic_for_the_same_data(self):
         self.add_signal("h1", "Acme wins permit")
         hbworkspace.add_item(self.conn, self.dossier_id, "h1")
-        first = hbworkspace.research_package(self.conn, self.dossier_id)
-        second = hbworkspace.research_package(self.conn, self.dossier_id)
+        import hbrecords
+        from datetime import datetime
+        with mock.patch.object(hbrecords, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 24, 10)
+            first = hbworkspace.research_package(self.conn, self.dossier_id)
+            clock.now.return_value = datetime(2026, 12, 24, 11)
+            second = hbworkspace.research_package(self.conn, self.dossier_id)
         first_hashes = [record["sha256"] for record in first["records"]]
         second_hashes = [record["sha256"] for record in second["records"]]
         self.assertEqual(first_hashes, second_hashes,

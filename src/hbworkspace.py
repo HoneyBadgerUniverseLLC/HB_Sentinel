@@ -391,7 +391,10 @@ def research_package(conn, dossier_id):
 
     records = []
 
-    def add(record):
+    def add(record, recorded_at):
+        # A stored record is a projection of persisted evidence, not a new
+        # observation on every export. Unknown historical timestamps remain empty.
+        record.recorded_at = recorded_at or ""
         canonical = json.dumps(record.to_dict(), sort_keys=True, ensure_ascii=False,
                                separators=(",", ":"))
         envelope = hbrecords.envelope(record)
@@ -400,14 +403,15 @@ def research_package(conn, dossier_id):
 
     items = dossier_items(conn, dossier["id"])
     item_hashes = [item["item_hash"] for item in items]
-    add(hbrecords.dossier_from_row(dossier, signal_ids=item_hashes))
+    add(hbrecords.dossier_from_row(dossier, signal_ids=item_hashes),
+        dossier["updated_at"] or dossier["created_at"])
     for item in items:
         rows = conn.execute(
             "SELECT * FROM seen_items WHERE item_hash = ?", (item["item_hash"],)).fetchall()
         for row in rows:
-            add(hbrecords.article_from_row(row))
-            add(hbrecords.occurrence_from_row(row))
-            add(hbrecords.signal_from_row(row))
+            add(hbrecords.article_from_row(row), row["seen_at"])
+            add(hbrecords.occurrence_from_row(row), row["seen_at"])
+            add(hbrecords.signal_from_row(row), row["seen_at"])
             for entry in hbnscan.assessment_history(conn, item["item_hash"]):
                 add(hbrecords.assessment_for(
                     item["item_hash"], row["link"], profile=entry.get("profile"),
@@ -415,9 +419,9 @@ def research_package(conn, dossier_id):
                     category=entry.get("category"), severity=entry.get("severity"),
                     flagged=bool(entry.get("flagged")), confidence=entry.get("confidence") or 0.0,
                     analysis=entry.get("analysis"), reason=entry.get("reason"),
-                    supersedes=entry.get("supersedes")))
+                    supersedes=entry.get("supersedes")), entry.get("recorded_at"))
     for action in list_actions(conn, dossier_id=dossier["id"]):
-        add(hbrecords.action_from_row(action))
+        add(hbrecords.action_from_row(action), action["updated_at"] or action["created_at"])
 
     snapshot = latest_snapshot(conn, dossier["id"])
     return {
