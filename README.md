@@ -9,3 +9,5 @@ A local RSS and Atom reader for monitoring news, checking sources, and organizin
 ```
 
 [Browser demo](https://honeybadgeruniverse.com/HB_Sentinel/) | [Downloads](https://github.com/HoneyBadgerUniverseLLC/HB_Sentinel/releases) | [User manual](docs/USER-MANUAL.md) | [Installation](docs/INSTALL.md) | [MIT license](LICENSE).
+
+Maintained by Honey Badger Universe LLC. Existing copyright, license grants and third-party notices remain in effect.
