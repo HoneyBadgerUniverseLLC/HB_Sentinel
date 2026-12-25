@@ -1,8 +1,8 @@
 # ============================================================================
-#  HB Briefing - topics.txt
+#  HB Sentinel - topics.txt
 # ============================================================================
 #  Standing topics are the fastest way to retarget the monitor. Add a subject,
-#  and HB Briefing treats it as always relevant: matching items are flagged even
+#  and HB Sentinel treats it as always relevant: matching items are flagged even
 #  when no enforcement, filing or litigation language appears, they are graded
 #  at the interest level you give them, and the AI is told to prioritise them.
 #

@@ -1,4 +1,4 @@
-# Contributing to HB_Briefing
+# Contributing to HB Sentinel
 
 This independently maintained project welcomes small, verifiable improvements. No support or review timetable is promised.
 

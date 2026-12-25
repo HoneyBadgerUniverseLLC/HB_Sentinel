@@ -14,13 +14,13 @@ VSVersionInfo(
     StringFileInfo([
       StringTable(
         u'040904B0',
-        [StringStruct(u'CompanyName', u'James HoneyBadger'),
-         StringStruct(u'FileDescription', u'HB Briefing'),
+        [StringStruct(u'CompanyName', u'Honey Badger Universe LLC'),
+         StringStruct(u'FileDescription', u'HB Sentinel'),
          StringStruct(u'FileVersion', u'1.3.2'),
          StringStruct(u'InternalName', u'hb-briefing'),
          StringStruct(u'LegalCopyright', u'MIT licensed'),
          StringStruct(u'OriginalFilename', u'hb-briefing.exe'),
-         StringStruct(u'ProductName', u'HB Briefing'),
+         StringStruct(u'ProductName', u'HB Sentinel'),
          StringStruct(u'ProductVersion', u'1.3.2')])
     ]),
     VarFileInfo([VarStruct(u'Translation', [1033, 1200])])

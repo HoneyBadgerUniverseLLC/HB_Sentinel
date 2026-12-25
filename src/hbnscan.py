@@ -81,26 +81,42 @@ ASSET_DIR = Path(getattr(sys, "_MEIPASS",
 
 
 def default_home():
-    """The writable state directory: an explicit override, else a per-user data dir."""
-    override = (os.getenv("HB_BRIEFING_HOME") or os.getenv("WATCHDOG_HOME") or "").strip()
-    if override:
-        return Path(override).expanduser()
+    """The writable state directory: an explicit override, else a per-user data dir.
+
+    ``HB_SENTINEL_HOME`` is the canonical override and wins over the retained legacy names
+    ``HB_BRIEFING_HOME`` and ``WATCHDOG_HOME``, so an existing configuration keeps working
+    untouched while new automation can use the canonical variable. Each variable is stripped
+    before use, so a whitespace-only value is treated as unset instead of shadowing the next
+    name in line.
+    """
+    for name in ("HB_SENTINEL_HOME", "HB_BRIEFING_HOME", "WATCHDOG_HOME"):
+        value = (os.getenv(name) or "").strip()
+        if value:
+            return Path(value).expanduser()
     if getattr(sys, "frozen", False):
         return _platform_data_dir()
     return SOURCE_ROOT
 
 
 def _platform_data_dir():
-    """Per-user state location for an installed (frozen) build, by platform convention."""
+    """Per-user state location for an installed (frozen) build, by platform convention.
+
+    An existing installation keeps its legacy directory so its state is never split or left
+    behind; a fresh installation uses the canonical ``hb-sentinel`` / ``HB Sentinel`` path.
+    """
     home = Path.home()
     if os.name == "nt":
         base = os.getenv("LOCALAPPDATA") or os.getenv("APPDATA")
-        if base:
-            return Path(base) / "HB Briefing"
-        return home / "HB Briefing"
-    if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "HB Briefing"
-    return Path(os.getenv("XDG_DATA_HOME") or home / ".local" / "share") / "hb-briefing"
+        legacy = Path(base) / "HB Briefing" if base else home / "HB Briefing"
+        canonical = Path(base) / "HB Sentinel" if base else home / "HB Sentinel"
+    elif sys.platform == "darwin":
+        legacy = home / "Library" / "Application Support" / "HB Briefing"
+        canonical = home / "Library" / "Application Support" / "HB Sentinel"
+    else:
+        base = Path(os.getenv("XDG_DATA_HOME") or home / ".local" / "share")
+        legacy = base / "hb-briefing"
+        canonical = base / "hb-sentinel"
+    return legacy if legacy.is_dir() else canonical
 
 
 HOME_DIR = default_home()
@@ -2328,8 +2344,14 @@ def acquire_lock(path):
     try:
         import fcntl
     except ImportError:
-        return open(path, "w")
-    handle = open(path, "w")
+        fcntl = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path, "w")
+    except OSError:
+        return None
+    if fcntl is None:
+        return handle
     try:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -2813,6 +2835,53 @@ def migrate(conn):
     return SCHEMA_VERSION
 
 
+def _validate_backup(path, expected_version):
+    """Open a staged backup read-only and confirm SQLite reports it as healthy."""
+    uri = Path(path).resolve().as_uri()
+    candidate = sqlite3.connect(f"{uri}?mode=ro", uri=True)
+    try:
+        result = candidate.execute("PRAGMA quick_check").fetchone()[0]
+        if result != "ok":
+            raise sqlite3.DatabaseError(f"Backup failed validation: {result}")
+        version = candidate.execute("PRAGMA user_version").fetchone()[0]
+        if version != expected_version:
+            raise sqlite3.DatabaseError(
+                f"Backup failed validation: schema version {version}, expected "
+                f"{expected_version}")
+    finally:
+        candidate.close()
+
+
+def _fsync_path(path):
+    """Flush a file's bytes to stable storage; best effort where fsync is unsupported."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _fsync_dir(path):
+    """Flush the directory entry so the atomic rename is durable (POSIX best effort)."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(str(path), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def backup_database(destination=None, conn=None):
     """Write a consistent copy of the database. Returns the path, or None if there is none.
 
@@ -2853,19 +2922,38 @@ def backup_database(destination=None, conn=None):
         msg = f"Cannot create backup directory {destination.parent}: {e}"
         raise OSError(msg) from e
 
-    source = conn or sqlite3.connect(str(source_path))
+    # Stage the copy in a uniquely named, restrictive temporary file in the destination
+    # directory, then validate it and atomically replace the destination. A failed or
+    # interrupted backup therefore never leaves a truncated file at the destination, and a
+    # previous good backup stays in place until the new one is complete.
+    handle, staged = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp",
+                                      dir=str(destination.parent))
     try:
-        target = sqlite3.connect(str(destination))
+        os.close(handle)
+        source = conn or sqlite3.connect(str(source_path))
         try:
-            source.backup(target)
+            expected_version = source.execute("PRAGMA user_version").fetchone()[0]
+            target = sqlite3.connect(staged)
+            try:
+                source.backup(target)
+            finally:
+                target.close()
+        except sqlite3.DatabaseError as e:
+            msg = f"SQLite failed during backup to {destination}: {e}"
+            raise sqlite3.DatabaseError(msg) from e
         finally:
-            target.close()
-    except sqlite3.DatabaseError as e:
-        msg = f"SQLite failed during backup to {destination}: {e}"
-        raise sqlite3.DatabaseError(msg) from e
-    finally:
-        if conn is None:
-            source.close()
+            if conn is None:
+                source.close()
+        _validate_backup(staged, expected_version)
+        _fsync_path(staged)
+        os.replace(staged, destination)
+        _fsync_dir(destination.parent)
+    except BaseException:
+        try:
+            os.unlink(staged)
+        except OSError:
+            pass
+        raise
     return destination
 
 
