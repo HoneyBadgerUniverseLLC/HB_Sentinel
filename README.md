@@ -8,4 +8,4 @@ A local RSS and Atom reader for monitoring news, checking sources, and organizin
 ./start.sh
 ```
 
-[Browser demo](https://james-honeybadger.github.io/HB_Sentinel/) | [Downloads](https://github.com/HoneyBadgerUniverseLLC/HB_Sentinel/releases) | [User manual](docs/USER-MANUAL.md) | [Installation](docs/INSTALL.md) | [MIT license](LICENSE).
+[Browser demo](https://honeybadgeruniverse.com/HB_Sentinel/) | [Downloads](https://github.com/HoneyBadgerUniverseLLC/HB_Sentinel/releases) | [User manual](docs/USER-MANUAL.md) | [Installation](docs/INSTALL.md) | [MIT license](LICENSE).
