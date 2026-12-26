@@ -2,6 +2,8 @@
 
 # HB Sentinel
 
+[Project Wiki](https://github.com/HoneyBadgerUniverseLLC/HB_Sentinel/wiki)
+
 A local RSS and Atom reader for monitoring news, checking sources, and organizing research into reports and dossiers. Includes desktop, terminal, web and command-line interfaces.
 
 ```sh
