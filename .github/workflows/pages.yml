@@ -51,7 +51,7 @@ jobs:
           done
           python3 -c "import json; m=json.load(open('runtime.json')); assert m['modules'], m"
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist/hb-briefing-${{ steps.version.outputs.value }}-wasm
 
