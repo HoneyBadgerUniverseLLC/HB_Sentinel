@@ -9,7 +9,7 @@
   #error SourceDir must be supplied by packaging/build.py
 #endif
 #define MyAppName "HB Sentinel"
-#define MyAppPublisher "James HoneyBadger"
+#define MyAppPublisher "Honey Badger Universe LLC"
 #define MyAppURL "https://github.com/James-HoneyBadger/HB_Sentinel"
 #define MyAppExeName "hb-briefing.exe"
 

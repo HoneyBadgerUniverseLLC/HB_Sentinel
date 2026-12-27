@@ -538,7 +538,7 @@ self.addEventListener("fetch", (event) => {
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HBBriefing/1.0"
+    server_version = f"HB-Sentinel/{hbnscan.VERSION}"
     token = ""
     allowed_hosts = set()
     quiet = False
@@ -919,7 +919,7 @@ LOGIN_PAGE = """<!DOCTYPE html>
 </style></head>
 <body>
 <form method="get" action="/">
-  <h1>HB BRIEFING</h1>
+  <h1>HB SENTINEL</h1>
   <p>This server is reachable beyond this machine, so it asks for the access token before
      it will show any signals.</p>
   <p><label for="token">Access token</label>
@@ -1045,7 +1045,7 @@ __THEME_CSS__
 </head>
 <body>
 <header>
-  <h1>HB BRIEFING</h1>
+  <h1>HB SENTINEL</h1>
   <span class="sub" id="profileLine">loading…</span>
   <span class="spacer"></span>
   <span class="sub"><span class="dot" id="scanDot"></span> <span id="scanState">idle</span></span>

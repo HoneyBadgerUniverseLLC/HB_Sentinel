@@ -1,4 +1,4 @@
-# Contributing to HB_Briefing
+# Contributing to HB Sentinel
 
 ## Contribution target
 

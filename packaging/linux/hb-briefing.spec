@@ -39,8 +39,14 @@ for pair in "hb-briefing:hbnscan_gui.py" "hb-briefing-cli:hbnscan.py" \
   cat > "%{buildroot}%{_bindir}/${name}" <<EOF
 #!/bin/sh
 set -e
-: "\${HB_BRIEFING_HOME:=\${XDG_DATA_HOME:-\$HOME/.local/share}/hb-briefing}"
-export HB_BRIEFING_HOME
+if (case "\${HB_SENTINEL_HOME:-}\${HB_BRIEFING_HOME:-}\${WATCHDOG_HOME:-}" in *[![:space:]]*) exit 1;; esac); then
+  _legacy="\${XDG_DATA_HOME:-\$HOME/.local/share}/hb-briefing"
+  if [ -d "\$_legacy" ]; then
+    export HB_BRIEFING_HOME="\$_legacy"
+  else
+    export HB_SENTINEL_HOME="\${XDG_DATA_HOME:-\$HOME/.local/share}/hb-sentinel"
+  fi
+fi
 exec python3 %{_libdir}/%{slug}/${script} "\$@"
 EOF
   chmod 0755 "%{buildroot}%{_bindir}/${name}"

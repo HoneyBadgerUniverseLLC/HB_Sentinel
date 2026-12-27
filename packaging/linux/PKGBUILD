@@ -5,7 +5,7 @@ pkgver=@VERSION@
 pkgrel=1
 pkgdesc="Local-first news and regulatory signal monitor with dossiers and actions"
 arch=('any')
-url="https://github.com/James-HoneyBadger/HB_Briefing"
+url="https://github.com/James-HoneyBadger/HB_Sentinel"
 license=('MIT')
 depends=('python' 'python-dotenv' 'tk')
 optdepends=('poppler: read PDF orders and filings during deep reads')
@@ -25,8 +25,14 @@ package() {
     cat > "$pkgdir/usr/bin/$name" <<EOF
 #!/bin/sh
 set -e
-: "\${HB_BRIEFING_HOME:=\${XDG_DATA_HOME:-\$HOME/.local/share}/hb-briefing}"
-export HB_BRIEFING_HOME
+if (case "\${HB_SENTINEL_HOME:-}\${HB_BRIEFING_HOME:-}\${WATCHDOG_HOME:-}" in *[![:space:]]*) exit 1;; esac); then
+  _legacy="\${XDG_DATA_HOME:-\$HOME/.local/share}/hb-briefing"
+  if [ -d "\$_legacy" ]; then
+    export HB_BRIEFING_HOME="\$_legacy"
+  else
+    export HB_SENTINEL_HOME="\${XDG_DATA_HOME:-\$HOME/.local/share}/hb-sentinel"
+  fi
+fi
 exec python3 /usr/lib/$pkgname/$script "\$@"
 EOF
     chmod 0755 "$pkgdir/usr/bin/$name"

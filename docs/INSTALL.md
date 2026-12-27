@@ -24,15 +24,20 @@ Every package keeps two things apart:
 - **Your state** lives in a per-user directory — the database, `feeds.txt`, `watchlist.txt`,
   `topics.txt`, `profiles/`, `settings.json` and `.env`:
 
-| Platform | State directory |
+| Platform | State directory (fresh install) |
 | --- | --- |
-| Linux | `${XDG_DATA_HOME:-~/.local/share}/hb-briefing` |
+| Linux | `${XDG_DATA_HOME:-~/.local/share}/hb-sentinel` |
 | Windows | `%LOCALAPPDATA%\HB Sentinel` |
 | macOS | `~/Library/Application Support/HB Sentinel` |
 | Source checkout | the repository itself (nothing moves) |
 
-Override it anywhere with `HB_BRIEFING_HOME=/path/to/state`. That variable is what makes a
-USB-stick install, a shared NFS home or a second isolated profile trivial.
+An existing installation keeps its earlier directory (`hb-briefing` or `HB Briefing`) so an
+upgrade never strands data; only a fresh install uses the table above.
+
+Override it anywhere with `HB_SENTINEL_HOME=/path/to/state`. That variable is what makes a
+USB-stick install, a shared NFS home or a second isolated profile trivial. The retained legacy
+names still work, in this order: `HB_SENTINEL_HOME`, then `HB_BRIEFING_HOME`, then
+`WATCHDOG_HOME`.
 
 ---
 
@@ -142,7 +147,7 @@ anyway*. Signing certificates are the only thing missing, not code review.
 Open the `.dmg`, drag **HB Sentinel** to *Applications*, then launch it. The bundle is ad-hoc
 signed, which is enough for Apple Silicon but not notarised, so the first launch needs
 *System Settings → Privacy & Security → Open Anyway* (or `xattr -dr com.apple.quarantine
-/Applications/HB\ Briefing.app`).
+/Applications/HB\ Sentinel.app`).
 
 The published `.dmg` is **arm64** (Apple Silicon), because that is the runner GitHub provides.
 On an Intel Mac, run from source (the section below) or build your own bundle on that machine:
@@ -151,8 +156,8 @@ On an Intel Mac, run from source (the section below) or build your own bundle on
 The three console front ends are inside the bundle and can be scripted:
 
 ```bash
-/Applications/HB\ Briefing.app/Contents/MacOS/hb-briefing-cli --export ~/Desktop/digest.md
-/Applications/HB\ Briefing.app/Contents/MacOS/hb-briefing-web --host 0.0.0.0
+/Applications/HB\ Sentinel.app/Contents/MacOS/hb-briefing-cli --export ~/Desktop/digest.md
+/Applications/HB\ Sentinel.app/Contents/MacOS/hb-briefing-web --host 0.0.0.0
 ```
 
 A Homebrew formula is published with each release (`hb-briefing.rb`); point it at this
@@ -206,7 +211,7 @@ browser on another device:
 
 ```bash
 git clone https://github.com/James-HoneyBadger/HB_Sentinel
-cd HB_Briefing
+cd HB_Sentinel
 docker compose up -d
 # open http://127.0.0.1:8765/
 ```
@@ -295,7 +300,7 @@ request the page makes. After that it works offline for files and pasted text.
 
 ```bash
 git clone https://github.com/James-HoneyBadger/HB_Sentinel
-cd HB_Briefing
+cd HB_Sentinel
 ./start.sh
 ```
 

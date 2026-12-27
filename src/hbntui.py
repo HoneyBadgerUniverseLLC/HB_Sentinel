@@ -208,7 +208,7 @@ def addstr(screen, y, x, text, attr=0, width=None):
 def draw(screen, state):
     screen.erase()
     height, width = screen.getmaxyx()
-    head = (f" HB BRIEFING  ·  {hbnscan.APP_NAME}  ·  {state.total} flagged"
+    head = (f" HB SENTINEL  ·  {hbnscan.APP_NAME}  ·  {state.total} flagged"
             f"  ·  {hbnscan.describe_grading_mode()}")
     addstr(screen, 0, 0, head, curses.A_BOLD, width)
     schedule = hbnscan.describe_schedule(state.settings)
