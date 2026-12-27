@@ -60,7 +60,7 @@ BROWSER_ONLY = ("hbwasm.py",)
 DOC_FILES = {str(path.relative_to(ROOT / "docs")): str(path.relative_to(ROOT / "docs"))
              for path in sorted((ROOT / "docs").rglob("*.md"))}
 
-MAINTAINER = "James HoneyBadger <james@amiga-fan.net>"
+MAINTAINER = "James HoneyBadger <james@honeybadgeruniverse.com>"
 HOMEPAGE = "https://github.com/James-HoneyBadger/HB_Sentinel"
 SUMMARY = "Local-first news and regulatory signal monitor with dossiers and actions"
 DESCRIPTION = """\
