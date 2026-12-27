@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.3 — release candidate
+
+- Preserve stored record timestamps in research package exports so repeat exports retain the original record metadata.
+- Use an in-memory SQLite fixture for notification queue tests.
+
+No new feature scope or data format change.
+
 ## 1.3.2 — 2026-12-13
 
 Maintenance and security hardening.
